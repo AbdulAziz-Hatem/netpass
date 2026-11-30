@@ -1,13 +1,17 @@
 package com.abdulaziz.netpass
 
+import android.media.AudioAttributes
+import android.os.Build
 import android.speech.tts.Voice
 import android.view.View
+import com.abdulaziz.netpass.camera.MoveDirection
 import com.abdulaziz.netpass.camera.RadarLevel
 import com.abdulaziz.netpass.camera.ScanGuidanceEvent
 import com.abdulaziz.netpass.data.local.PreferencesRepository
 import com.abdulaziz.netpass.domain.StringResolver
 import com.abdulaziz.netpass.domain.VoucherValidator
 import com.abdulaziz.netpass.feedback.FeedbackController
+import com.abdulaziz.netpass.feedback.PcmTonePlayer
 import com.abdulaziz.netpass.feedback.SpeechPriority
 import com.abdulaziz.netpass.feedback.TtsEngineItem
 import com.abdulaziz.netpass.model.AppSettings
@@ -46,7 +50,12 @@ class MainViewModelTest {
         override fun get(resId: Int, vararg formatArgs: Any): String {
             return when (resId) {
                 R.string.msg_camera_started -> "CAMERA_STARTED"
+                R.string.msg_guide_card_detected -> "CENTERED_HOLD_STEADY"
                 R.string.msg_guide_hold_still -> "HOLD_STILL"
+                R.string.msg_dir_left -> "DIR_LEFT"
+                R.string.msg_dir_right -> "DIR_RIGHT"
+                R.string.msg_dir_closer -> "DIR_CLOSER"
+                R.string.msg_dir_farther -> "DIR_FARTHER"
                 R.string.msg_guide_blank_back -> "BLANK_CARD_BACK"
                 R.string.msg_low_light_torch_on -> "LOW_LIGHT_TORCH_ON"
                 R.string.msg_idle_timeout -> "IDLE_TIMEOUT"
@@ -276,6 +285,66 @@ class MainViewModelTest {
     }
 
     @Test
+    fun onGuidanceEvent_cardDetectedWithDirectionSpeaksDirectCueWithoutCardLabel() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
+        val feedback = FakeFeedbackController()
+        val vm = MainViewModel(repo, FakeHotspotAuthClient(), { feedback }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        vm.startScanning()
+        vm.onGuidanceEvent(ScanGuidanceEvent.CardDetected(MoveDirection.RIGHT))
+        assertEquals("DIR_RIGHT", vm.uiState.value.cameraOverlayStatus)
+        assertEquals("DIR_RIGHT", feedback.spokenMessages.last())
+
+        vm.onGuidanceEvent(ScanGuidanceEvent.CardDetected(MoveDirection.LEFT))
+        assertEquals("DIR_LEFT", vm.uiState.value.cameraOverlayStatus)
+        assertEquals("DIR_LEFT", feedback.spokenMessages.last())
+
+        vm.onGuidanceEvent(ScanGuidanceEvent.CardDetected(null))
+        assertEquals("CENTERED_HOLD_STEADY", vm.uiState.value.cameraOverlayStatus)
+    }
+
+    @Test
+    fun loginOutcome_delaysSpokenAnnouncementUntilAudioToneCompletes() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
+        val failAuth = FakeHotspotAuthClient(nextLoginResult = LoginResult(false, "ERR", "ERR_SPOKEN"))
+        val failFeedback = FakeFeedbackController()
+        val failVm = MainViewModel(repo, failAuth, { failFeedback }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        failVm.executeLogin("12345678")
+        advanceUntilIdle()
+        assertEquals(1, failFeedback.errorToneCount)
+        assertEquals(390L, failFeedback.lastSpeakDelayMs)
+
+        val okAuth = FakeHotspotAuthClient(nextLoginResult = LoginResult(true, "OK", "OK_SPOKEN"))
+        val okFeedback = FakeFeedbackController()
+        val okVm = MainViewModel(repo, okAuth, { okFeedback }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        okVm.executeLogin("12345678")
+        advanceUntilIdle()
+        assertEquals(1, okFeedback.successChordCount)
+        assertEquals(430L, okFeedback.lastSpeakDelayMs)
+    }
+
+    @Test
+    fun pcmTonePlayer_selectAudioUsage_prefersMediaAndFallsBackToAccessibilityWhenMuted() {
+        assertEquals(
+            AudioAttributes.USAGE_MEDIA,
+            PcmTonePlayer.selectAudioUsage(musicVolume = 8, accessibilityVolume = 8, sdkInt = Build.VERSION_CODES.TIRAMISU)
+        )
+        assertEquals(
+            AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
+            PcmTonePlayer.selectAudioUsage(musicVolume = 0, accessibilityVolume = 6, sdkInt = Build.VERSION_CODES.O)
+        )
+        assertEquals(
+            AudioAttributes.USAGE_MEDIA,
+            PcmTonePlayer.selectAudioUsage(musicVolume = 0, accessibilityVolume = 0, sdkInt = Build.VERSION_CODES.TIRAMISU)
+        )
+    }
+
+    @Test
     fun handleBackPress_navigatesAboutThenScanningThenNonScanTab() = runTest(testDispatcher) {
         val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
         val vm = MainViewModel(repo, FakeHotspotAuthClient(), { FakeFeedbackController() }, testStrings, testDispatcher)
@@ -370,6 +439,7 @@ class MainViewModelTest {
         var ttsEnabledState: Boolean? = null
         var lastSpeakAppTtsEnabled: Boolean? = null
         var lastSpokenPriority: SpeechPriority? = null
+        var lastSpeakDelayMs: Long? = null
         var released = false
         val spokenMessages = mutableListOf<String>()
 
@@ -388,6 +458,7 @@ class MainViewModelTest {
         ) {
             lastSpeakAppTtsEnabled = enabled
             lastSpokenPriority = priority
+            lastSpeakDelayMs = delayMs
             spokenMessages.add(text)
         }
         override fun showToast(message: String) {}

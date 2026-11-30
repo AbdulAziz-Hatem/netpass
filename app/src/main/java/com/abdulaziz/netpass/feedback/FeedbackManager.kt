@@ -30,7 +30,7 @@ class FeedbackManager(
 ) : TextToSpeech.OnInitListener, FeedbackController {
 
     private val appContext = context.applicationContext
-    private val tonePlayer = PcmTonePlayer()
+    private val tonePlayer = PcmTonePlayer(appContext)
     private val hapticHelper = HapticHelper(appContext)
 
     @Volatile
@@ -260,7 +260,7 @@ class FeedbackManager(
                 SpeechPriority.LOCK_INTERRUPT -> {
                     pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
                     pendingDirectionalRunnable = null
-                    directionalLockoutUntilMs = now + 1100L
+                    directionalLockoutUntilMs = now + 550L
                 }
 
                 SpeechPriority.CRITICAL_FLUSH -> {

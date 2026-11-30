@@ -435,4 +435,51 @@ class ScanGuidanceEngineTest {
             assertEquals(0x80.toByte(), result.nv21Bytes[i])
         }
     }
+
+    @Test
+    fun briefEmptyBlurWhilePanning_doesNotResetTrackingOrEmitCardLost() {
+        val engine = ScanGuidanceEngine()
+        val leftBox = BoundingBox(left = 50, top = 450, right = 250, bottom = 520)
+
+        // Frame 1: pan starts off-center
+        val f1 = engine.onFrame(
+            FrameAnalysisInput(1000L, width, height, true, 120, null, leftBox)
+        )
+        assertEquals(ScanGuidanceEvent.CardDetected(MoveDirection.LEFT), f1.guidanceEvent)
+
+        // Frame 2: brief 120ms blur gap during panning -> must NOT emit CardLost or reset tracking
+        val blur = engine.onFrame(
+            FrameAnalysisInput(1120L, width, height, false, 120, null, null)
+        )
+        assertNull(blur.guidanceEvent)
+
+        // Frame 3: text reappears off-center -> must NOT re-emit CardDetected
+        val f3 = engine.onFrame(
+            FrameAnalysisInput(1750L, width, height, true, 120, null, BoundingBox(750, 450, 950, 520))
+        )
+        assertEquals(ScanGuidanceEvent.Aligning(MoveDirection.RIGHT), f3.guidanceEvent)
+    }
+
+    @Test
+    fun holdingCandidate_emitsCardLostOnlyAfterHysteresisElapsed() {
+        val engine = ScanGuidanceEngine()
+        val cand = CandidateObservation("40125819", centeredBox, 200)
+
+        val f1 = engine.onFrame(
+            FrameAnalysisInput(1000L, width, height, true, 120, cand, centeredBox)
+        )
+        assertEquals(ScanGuidanceEvent.HoldStillLocking, f1.guidanceEvent)
+
+        // Brief empty frame (< 700ms hysteresis) -> does NOT announce CardLost
+        val briefEmpty = engine.onFrame(
+            FrameAnalysisInput(1200L, width, height, false, 120, null, null)
+        )
+        assertNull(briefEmpty.guidanceEvent)
+
+        // Sustained empty (>= 700ms hysteresis) -> now emits CardLost once
+        val lost = engine.onFrame(
+            FrameAnalysisInput(1950L, width, height, false, 120, null, null)
+        )
+        assertEquals(ScanGuidanceEvent.CardLost, lost.guidanceEvent)
+    }
 }

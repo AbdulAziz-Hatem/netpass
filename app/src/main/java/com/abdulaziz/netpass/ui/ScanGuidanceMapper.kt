@@ -27,10 +27,7 @@ internal class ScanGuidanceMapper(
 
             is ScanGuidanceEvent.CardDetected -> {
                 val message = if (event.direction != null) {
-                    stringResolver.get(
-                        R.string.msg_guide_card_detected_with_dir,
-                        resolveDirectionText(event.direction)
-                    )
+                    resolveDirectionText(event.direction)
                 } else {
                     stringResolver.get(R.string.msg_guide_card_detected)
                 }

@@ -287,7 +287,7 @@ class MainViewModel(
 
             ScanGuidanceEvent.InstantCaptureEmpty -> {
                 feedback.playErrorTone()
-                updateCameraStatusAndAnnounce(message, priority)
+                updateCameraStatusAndAnnounce(message, priority, delayMs = 390L)
             }
 
             ScanGuidanceEvent.IdleTimeout -> {
@@ -299,7 +299,7 @@ class MainViewModel(
                         statusSeverity = UiStatusSeverity.INFO
                     )
                 }
-                announceFeedback(message, priority = priority)
+                announceFeedback(message, priority = priority, delayMs = 390L)
             }
 
             ScanGuidanceEvent.SearchingIdle,
@@ -327,10 +327,10 @@ class MainViewModel(
                 cameraOverlayStatus = ""
             )
         }
-        feedback.playCaptureShutter()
         feedback.vibrateFound()
 
         if (autoLogin) {
+            feedback.playCaptureShutter()
             executeLogin(detectedPin, fromAutoScan = true)
         } else {
             feedback.playSuccessChord()
@@ -345,7 +345,7 @@ class MainViewModel(
             announceFeedback(
                 spokenMessage = stringResolver.get(R.string.msg_captured_manual_spoken, spokenPin),
                 priority = SpeechPriority.CRITICAL_FLUSH,
-                delayMs = 220L
+                delayMs = 430L
             )
         }
     }
@@ -369,7 +369,7 @@ class MainViewModel(
             }
             feedback.playErrorTone()
             feedback.vibrateError()
-            announceFeedback(alertMsg, priority = SpeechPriority.CRITICAL_FLUSH)
+            announceFeedback(alertMsg, priority = SpeechPriority.CRITICAL_FLUSH, delayMs = 390L)
             return
         }
 
@@ -388,7 +388,7 @@ class MainViewModel(
         announceFeedback(
             spokenMessage = startAnnouncement,
             priority = SpeechPriority.CRITICAL_FLUSH,
-            delayMs = if (fromAutoScan) 200L else 0L
+            delayMs = if (fromAutoScan) 220L else 0L
         )
 
         val gatewayIp = state.settings.gatewayIp
@@ -409,7 +409,7 @@ class MainViewModel(
                     announceFeedback(
                         spokenMessage = result.spokenMessage,
                         priority = SpeechPriority.CRITICAL_FLUSH,
-                        delayMs = 220L
+                        delayMs = 430L
                     )
                     preferencesRepository.addVoucherToHistory(clean)
                 } else {
@@ -418,7 +418,7 @@ class MainViewModel(
                     announceFeedback(
                         spokenMessage = result.spokenMessage,
                         priority = SpeechPriority.CRITICAL_FLUSH,
-                        delayMs = 180L
+                        delayMs = 390L
                     )
                 }
             } catch (_: CancellationException) {
@@ -508,9 +508,13 @@ class MainViewModel(
         )
     }
 
-    private fun updateCameraStatusAndAnnounce(message: String, priority: SpeechPriority) {
+    private fun updateCameraStatusAndAnnounce(
+        message: String,
+        priority: SpeechPriority,
+        delayMs: Long = 0L
+    ) {
         _uiState.update { it.copy(cameraOverlayStatus = message) }
-        announceFeedback(message, priority = priority)
+        announceFeedback(message, priority = priority, delayMs = delayMs)
     }
 
     override fun onCleared() {

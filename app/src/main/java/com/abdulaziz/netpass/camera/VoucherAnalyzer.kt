@@ -229,7 +229,7 @@ class VoucherAnalyzer(
             handleEvaluationResult(
                 evaluation = pass1Eval,
                 fallbackAnchor = pass1FallbackAnchor,
-                hasAnyText = visionText.textBlocks.isNotEmpty(),
+                hasAnyText = hasPlausibleCardText(visionText, pass1Eval),
                 frameWidth = frameWidth,
                 frameHeight = frameHeight,
                 averageLuma = averageLuma,
@@ -305,8 +305,8 @@ class VoucherAnalyzer(
                             null
                         }
                         val finalEval = selectBetterEvaluation(pass1Eval, pass2Eval)
-                        val finalHasAnyText = pass1VisionText.textBlocks.isNotEmpty() ||
-                            roiVisionText.textBlocks.isNotEmpty()
+                        val finalHasAnyText = hasPlausibleCardText(pass1VisionText, finalEval) ||
+                            hasPlausibleCardText(roiVisionText, finalEval)
                         val finalFallback = finalEval.fallbackAnchor
                             ?: pass1FallbackAnchor
                             ?: selectFallbackAnchorBox(
@@ -336,7 +336,7 @@ class VoucherAnalyzer(
                             handleEvaluationResult(
                                 evaluation = pass1Eval,
                                 fallbackAnchor = pass1FallbackAnchor,
-                                hasAnyText = pass1VisionText.textBlocks.isNotEmpty(),
+                                hasAnyText = hasPlausibleCardText(pass1VisionText, pass1Eval),
                                 frameWidth = frameWidth,
                                 frameHeight = frameHeight,
                                 averageLuma = averageLuma,
@@ -552,6 +552,21 @@ class VoucherAnalyzer(
             centerY in (frameHeight * 0.18).toInt()..(frameHeight * 0.82).toInt()
     }
 
+    private fun hasPlausibleCardText(
+        visionText: Text,
+        evaluation: CardScanEvaluation
+    ): Boolean {
+        if (evaluation.bestCandidate != null || evaluation.hasClippedHeroCandidate) return true
+        var totalDigits = 0
+        for (block in visionText.textBlocks) {
+            val text = block.text
+            totalDigits += VoucherValidator.normalizeToAsciiDigits(text).length
+            if (totalDigits >= 2) return true
+            if (text.count { it.isLetterOrDigit() } >= 4) return true
+        }
+        return false
+    }
+
     private fun selectFallbackAnchorBox(
         visionText: Text,
         crop: CroppedRoiNv21? = null,
@@ -560,11 +575,15 @@ class VoucherAnalyzer(
         fullUprightH: Int = 0
     ): CardBox? {
         val preferredBlock = visionText.textBlocks
-            .filter { it.boundingBox != null }
+            .filter { block ->
+                block.boundingBox != null &&
+                    (VoucherValidator.normalizeToAsciiDigits(block.text).length >= 2 ||
+                        block.text.count { it.isLetterOrDigit() } >= 3)
+            }
             .maxByOrNull { block ->
                 val text = block.text
                 val digitCount = VoucherValidator.normalizeToAsciiDigits(text).length
-                val hasDigitsBonus = if (digitCount >= 4) 1000 + digitCount * 10 else 0
+                val hasDigitsBonus = if (digitCount >= 2) 1000 + digitCount * 10 else 0
                 hasDigitsBonus + (block.boundingBox?.height() ?: 0)
             }
         val rect = preferredBlock?.boundingBox ?: return null

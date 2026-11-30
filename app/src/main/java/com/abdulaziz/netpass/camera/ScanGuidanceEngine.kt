@@ -81,6 +81,7 @@ class ScanGuidanceEngine {
     private var lastFocusRequestedAtMs = 0L
     private var lowLightSinceMs = 0L
     private var brightEmptySinceMs = 0L
+    private var cardLostSinceMs = 0L
 
     private var hasPromptedEmpty = false
     private var wasTrackingCard = false
@@ -105,6 +106,7 @@ class ScanGuidanceEngine {
         lastFocusRequestedAtMs = 0L
         lowLightSinceMs = 0L
         brightEmptySinceMs = 0L
+        cardLostSinceMs = 0L
         hasPromptedEmpty = false
         wasTrackingCard = false
         wasHoldingCandidate = false
@@ -148,6 +150,7 @@ class ScanGuidanceEngine {
         lastTextSeenAtMs = input.nowMs
         hasPromptedEmpty = false
         brightEmptySinceMs = 0L
+        cardLostSinceMs = 0L
 
         val anchor = input.bestCandidate?.box ?: input.fallbackAnchorBox
             ?: return FrameDecision(
@@ -200,6 +203,7 @@ class ScanGuidanceEngine {
                 enteringHoldStill -> {
                     lastHoldStillAtMs = input.nowMs
                     lastGuidanceAtMs = input.nowMs
+                    lastSpokenDirection = null
                     ScanGuidanceEvent.HoldStillLocking
                 }
 
@@ -279,18 +283,24 @@ class ScanGuidanceEngine {
         }
 
         val shouldEmitBlankCardBackHint = evaluateBlankCardBackHint(averageLuma, nowMs)
+        if (cardLostSinceMs == 0L) {
+            cardLostSinceMs = nowMs
+        }
+        val lostGraceElapsed = (nowMs - cardLostSinceMs) >= CARD_LOST_HYSTERESIS_MS
 
         val event = when {
-            wasHoldingCandidate -> {
+            wasHoldingCandidate && lostGraceElapsed -> {
                 wasHoldingCandidate = false
                 wasTrackingCard = false
-                if (nowMs - lastGuidanceAtMs >= 700L) {
+                if (nowMs - lastGuidanceAtMs >= CARD_LOST_HYSTERESIS_MS) {
                     lastGuidanceAtMs = nowMs
                     ScanGuidanceEvent.CardLost
                 } else {
                     null
                 }
             }
+
+            wasHoldingCandidate -> null
 
             shouldEmitBlankCardBackHint -> {
                 wasTrackingCard = false
@@ -302,7 +312,9 @@ class ScanGuidanceEngine {
             }
 
             else -> {
-                wasTrackingCard = false
+                if (lostGraceElapsed) {
+                    wasTrackingCard = false
+                }
                 val shouldPromptFirst = !hasPromptedEmpty && idleElapsed >= EMPTY_FIRST_PROMPT_MS
                 val shouldRepeat = hasPromptedEmpty && (nowMs - lastEmptyPromptAtMs >= EMPTY_REPEAT_PROMPT_MS)
                 if ((shouldPromptFirst || shouldRepeat) && (nowMs - lastGuidanceAtMs >= 1200L)) {
@@ -437,6 +449,7 @@ class ScanGuidanceEngine {
         const val HOLD_STILL_NUDGE_INTERVAL_MS = 1400L
         const val DIRECTION_CHANGE_DEBOUNCE_MS = 650L
         const val DIRECTION_REPEAT_CADENCE_MS = 1600L
+        const val CARD_LOST_HYSTERESIS_MS = 700L
 
         const val ON_DEMAND_FOCUS_DELAY_MS = 3500L
         const val ON_DEMAND_FOCUS_COOLDOWN_MS = 4500L
