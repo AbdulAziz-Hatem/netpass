@@ -10,11 +10,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
@@ -37,6 +41,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -485,6 +490,20 @@ private fun MikrotikSettingsCard(
     }
 }
 
+private data class PinLengthPreset(
+    val min: Int,
+    val max: Int,
+    val labelRes: Int
+)
+
+private val PIN_LENGTH_PRESETS = listOf(
+    PinLengthPreset(min = 7, max = 7, labelRes = R.string.preset_pin_7),
+    PinLengthPreset(min = 10, max = 10, labelRes = R.string.preset_pin_10),
+    PinLengthPreset(min = 12, max = 12, labelRes = R.string.preset_pin_12),
+    PinLengthPreset(min = 7, max = 14, labelRes = R.string.preset_pin_auto)
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PinLengthSettingsCard(
     settings: AppSettings,
@@ -534,6 +553,41 @@ private fun PinLengthSettingsCard(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.semantics { heading() }
             )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PIN_LENGTH_PRESETS.forEach { preset ->
+                    val isSelected = settings.minLen == preset.min && settings.maxLen == preset.max
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            val minText = preset.min.toString()
+                            val maxText = preset.max.toString()
+                            minLenInput = minText
+                            maxLenInput = maxText
+                            commitRangeIfValid(minText, maxText)
+                        },
+                        label = { Text(stringResource(preset.labelRes)) },
+                        leadingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -305,7 +305,8 @@ class MainViewModel(
             ScanGuidanceEvent.SearchingIdle,
             is ScanGuidanceEvent.CardDetected,
             is ScanGuidanceEvent.Aligning,
-            ScanGuidanceEvent.CardLost -> {
+            ScanGuidanceEvent.CardLost,
+            ScanGuidanceEvent.BlankCardBackHint -> {
                 updateCameraStatusAndAnnounce(message, priority)
             }
         }

@@ -120,8 +120,8 @@ class NetPassPreferencesRepository(
     }
 
     private fun readSettingsFromPreferences(prefs: Preferences): AppSettings {
-        val rawMin = prefs[Keys.MIN_LEN] ?: 4
-        val rawMax = prefs[Keys.MAX_LEN] ?: 16
+        val rawMin = prefs[Keys.MIN_LEN] ?: 7
+        val rawMax = prefs[Keys.MAX_LEN] ?: 14
         val (safeMin, safeMax) = VoucherValidator.normalizeBounds(rawMin, rawMax)
 
         return AppSettings(

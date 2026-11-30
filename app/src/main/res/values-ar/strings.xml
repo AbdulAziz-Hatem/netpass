@@ -70,6 +70,10 @@
     <string name="error_invalid_gateway">أدخل IP أو نطاق محلي صالح</string>
 
     <string name="settings_section_pin_length">طول رمز الكرت</string>
+    <string name="preset_pin_7">7 أرقام</string>
+    <string name="preset_pin_10">10 أرقام</string>
+    <string name="preset_pin_12">12 رقماً</string>
+    <string name="preset_pin_auto">تلقائي (7–14)</string>
     <string name="label_min_length">الأدنى</string>
     <string name="label_max_length">الأقصى</string>
     <string name="error_pin_length_range">القيم بين 4 و 20 والأدنى لا يتجاوز الأقصى</string>
@@ -129,6 +133,7 @@
     <string name="msg_guide_hold_still">تم الرصد، قف ثابتاً</string>
     <string name="msg_guide_hold_still_nudge">اثبت</string>
     <string name="msg_guide_card_lost">فُقد الكرت</string>
+    <string name="msg_guide_blank_back">الجهة فارغة، اقلب الكرت</string>
     <string name="msg_dir_closer">قرّب</string>
     <string name="msg_dir_farther">أبعد</string>
     <string name="msg_dir_left">لليسار</string>

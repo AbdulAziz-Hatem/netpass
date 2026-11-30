@@ -12,8 +12,8 @@ data class AppSettings(
     val selectedVoiceName: String = "",
     val selectedTtsEngine: String = "",
     val radarSound: Boolean = true,
-    val minLen: Int = 4,
-    val maxLen: Int = 16,
+    val minLen: Int = 7,
+    val maxLen: Int = 14,
     val isDarkTheme: Boolean = true,
     val isFirstLaunch: Boolean = true
 )

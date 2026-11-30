@@ -60,6 +60,11 @@ internal class ScanGuidanceMapper(
                 priority = SpeechPriority.DIRECTIONAL_REPLACE
             )
 
+            ScanGuidanceEvent.BlankCardBackHint -> ScanGuidanceFeedback(
+                message = stringResolver.get(R.string.msg_guide_blank_back),
+                priority = SpeechPriority.DIRECTIONAL_REPLACE
+            )
+
             ScanGuidanceEvent.InstantCaptureEmpty -> ScanGuidanceFeedback(
                 message = stringResolver.get(R.string.msg_instant_capture_empty),
                 priority = SpeechPriority.LOCK_INTERRUPT

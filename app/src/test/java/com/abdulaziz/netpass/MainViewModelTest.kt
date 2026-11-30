@@ -47,6 +47,7 @@ class MainViewModelTest {
             return when (resId) {
                 R.string.msg_camera_started -> "CAMERA_STARTED"
                 R.string.msg_guide_hold_still -> "HOLD_STILL"
+                R.string.msg_guide_blank_back -> "BLANK_CARD_BACK"
                 R.string.msg_low_light_torch_on -> "LOW_LIGHT_TORCH_ON"
                 R.string.msg_idle_timeout -> "IDLE_TIMEOUT"
                 R.string.msg_captured_auto_login -> "CAPTURED_AUTO_LOGIN"
@@ -149,6 +150,37 @@ class MainViewModelTest {
         assertEquals(1, feedback.vibrateHoldStillCount)
         assertEquals("HOLD_STILL", vm.uiState.value.cameraOverlayStatus)
         assertEquals(SpeechPriority.LOCK_INTERRUPT, feedback.lastSpokenPriority)
+    }
+
+    @Test
+    fun init_defaultsZoomToOneAndToggleZoomSwitchesBetweenNormalAndMacro() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
+        val feedback = FakeFeedbackController()
+        val vm = MainViewModel(repo, FakeHotspotAuthClient(), { feedback }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        assertEquals(1.0f, vm.uiState.value.currentZoom, 0.001f)
+
+        vm.toggleZoom()
+        assertEquals(2.0f, vm.uiState.value.currentZoom, 0.001f)
+
+        vm.toggleZoom()
+        assertEquals(1.0f, vm.uiState.value.currentZoom, 0.001f)
+    }
+
+    @Test
+    fun onGuidanceEvent_blankCardBackHintUpdatesOverlayAndSpeaksDirectionalReplace() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
+        val feedback = FakeFeedbackController()
+        val vm = MainViewModel(repo, FakeHotspotAuthClient(), { feedback }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        vm.startScanning()
+        vm.onGuidanceEvent(ScanGuidanceEvent.BlankCardBackHint)
+
+        assertEquals("BLANK_CARD_BACK", vm.uiState.value.cameraOverlayStatus)
+        assertEquals("BLANK_CARD_BACK", feedback.spokenMessages.last())
+        assertEquals(SpeechPriority.DIRECTIONAL_REPLACE, feedback.lastSpokenPriority)
     }
 
     @Test

@@ -43,6 +43,7 @@ sealed interface ScanGuidanceEvent {
     data object HoldStillLocking : ScanGuidanceEvent
     data object HoldStillNudge : ScanGuidanceEvent
     data object CardLost : ScanGuidanceEvent
+    data object BlankCardBackHint : ScanGuidanceEvent
     data object InstantCaptureEmpty : ScanGuidanceEvent
     data object IdleTimeout : ScanGuidanceEvent
 }
@@ -55,7 +56,8 @@ data class FrameAnalysisInput(
     val averageLuma: Int?,
     val bestCandidate: CandidateObservation?,
     val fallbackAnchorBox: BoundingBox?,
-    val isInstantCapture: Boolean = false
+    val isInstantCapture: Boolean = false,
+    val hasClippedHeroCandidate: Boolean = false
 )
 
 data class FrameDecision(
@@ -78,18 +80,20 @@ class ScanGuidanceEngine {
     private var firstUnreadableTextAtMs = 0L
     private var lastFocusRequestedAtMs = 0L
     private var lowLightSinceMs = 0L
+    private var brightEmptySinceMs = 0L
 
     private var hasPromptedEmpty = false
     private var wasTrackingCard = false
     private var wasHoldingCandidate = false
     private var lowLightTriggered = false
+    private var blankBackHintTriggered = false
 
     private var lastSpokenDirection: MoveDirection? = null
     private var prevAnchorCenterX = -1
     private var prevAnchorCenterY = -1
     private var stableFrameCount = 0
 
-    private val recentCandidates = ArrayDeque<String?>(CANDIDATE_WINDOW_SIZE)
+    private val recentCandidates = ArrayDeque<CandidateObservation?>(CANDIDATE_WINDOW_SIZE)
 
     fun reset() {
         initializedAtMs = 0L
@@ -100,10 +104,12 @@ class ScanGuidanceEngine {
         firstUnreadableTextAtMs = 0L
         lastFocusRequestedAtMs = 0L
         lowLightSinceMs = 0L
+        brightEmptySinceMs = 0L
         hasPromptedEmpty = false
         wasTrackingCard = false
         wasHoldingCandidate = false
         lowLightTriggered = false
+        blankBackHintTriggered = false
         lastSpokenDirection = null
         prevAnchorCenterX = -1
         prevAnchorCenterY = -1
@@ -136,11 +142,12 @@ class ScanGuidanceEngine {
         val lowLightTorch = evaluateLowLight(input.averageLuma, input.nowMs)
 
         if (!input.hasAnyText) {
-            return handleEmptyFrame(input.nowMs, lowLightTorch)
+            return handleEmptyFrame(input.nowMs, input.averageLuma, lowLightTorch)
         }
 
         lastTextSeenAtMs = input.nowMs
         hasPromptedEmpty = false
+        brightEmptySinceMs = 0L
 
         val anchor = input.bestCandidate?.box ?: input.fallbackAnchorBox
             ?: return FrameDecision(
@@ -149,23 +156,32 @@ class ScanGuidanceEngine {
                 nextMinFrameIntervalMs = ACTIVE_FRAME_INTERVAL_MS
             )
 
+        val isEdgeClipped = input.bestCandidate == null && input.hasClippedHeroCandidate
         val isSteady = updateStability(anchor, input.frameWidth, input.frameHeight)
         val isCenteredX = anchor.centerX in (input.frameWidth * 0.22).toInt()..(input.frameWidth * 0.78).toInt()
         val isCenteredY = anchor.centerY in (input.frameHeight * 0.20).toInt()..(input.frameHeight * 0.80).toInt()
         val isGoodScale = anchor.height >= 16 &&
             anchor.width in (input.frameWidth * 0.10).toInt()..(input.frameWidth * 0.92).toInt()
-        val isSweetSpot = isCenteredX && isCenteredY && isGoodScale
+        val isSweetSpot = !isEdgeClipped && isCenteredX && isCenteredY && isGoodScale
 
-        val direction = resolveDirection(anchor, input.frameWidth, input.frameHeight)
+        val direction = resolveDirection(anchor, input.frameWidth, input.frameHeight, isEdgeClipped)
 
-        pushCandidate(input.bestCandidate?.pin)
+        pushCandidate(input.bestCandidate)
 
         if (input.bestCandidate != null) {
             firstUnreadableTextAtMs = 0L
-            val pin = input.bestCandidate.pin
-            val matchCount = recentCandidates.count { it == pin }
-            val confirmed = (matchCount >= 3 && stableFrameCount >= 2) ||
+            val current = input.bestCandidate
+            val pin = current.pin
+            val matchCount = recentCandidates.count { it?.pin == pin }
+            val hasStrongerLongerCandidate = recentCandidates.any { other ->
+                other != null &&
+                    other.pin != pin &&
+                    other.pin.length > pin.length &&
+                    other.score > current.score + CANDIDATE_SCORE_CONTEST_MARGIN
+            }
+            val meetsStability = (matchCount >= 3 && stableFrameCount >= 2) ||
                 (isSweetSpot && matchCount >= 2 && stableFrameCount >= 3)
+            val confirmed = meetsStability && !hasStrongerLongerCandidate
 
             if (confirmed) {
                 return FrameDecision(
@@ -235,7 +251,11 @@ class ScanGuidanceEngine {
         )
     }
 
-    private fun handleEmptyFrame(nowMs: Long, lowLightTorch: Boolean): FrameDecision {
+    private fun handleEmptyFrame(
+        nowMs: Long,
+        averageLuma: Int?,
+        lowLightTorch: Boolean
+    ): FrameDecision {
         recentCandidates.clear()
         stableFrameCount = 0
         prevAnchorCenterX = -1
@@ -258,6 +278,8 @@ class ScanGuidanceEngine {
             )
         }
 
+        val shouldEmitBlankCardBackHint = evaluateBlankCardBackHint(averageLuma, nowMs)
+
         val event = when {
             wasHoldingCandidate -> {
                 wasHoldingCandidate = false
@@ -268,6 +290,15 @@ class ScanGuidanceEngine {
                 } else {
                     null
                 }
+            }
+
+            shouldEmitBlankCardBackHint -> {
+                wasTrackingCard = false
+                blankBackHintTriggered = true
+                hasPromptedEmpty = true
+                lastEmptyPromptAtMs = nowMs
+                lastGuidanceAtMs = nowMs
+                ScanGuidanceEvent.BlankCardBackHint
             }
 
             else -> {
@@ -291,6 +322,21 @@ class ScanGuidanceEngine {
             shouldTriggerLowLightTorch = lowLightTorch,
             nextMinFrameIntervalMs = nextInterval
         )
+    }
+
+    private fun evaluateBlankCardBackHint(averageLuma: Int?, nowMs: Long): Boolean {
+        if (blankBackHintTriggered) return false
+        return if (averageLuma != null && averageLuma >= BLANK_CARD_LUMA_THRESHOLD) {
+            if (brightEmptySinceMs == 0L) {
+                brightEmptySinceMs = nowMs
+                false
+            } else {
+                nowMs - brightEmptySinceMs >= BLANK_CARD_HINT_DELAY_MS
+            }
+        } else {
+            brightEmptySinceMs = 0L
+            false
+        }
     }
 
     private fun evaluateLowLight(averageLuma: Int?, nowMs: Long): Boolean {
@@ -325,10 +371,22 @@ class ScanGuidanceEngine {
         return isSteady
     }
 
-    private fun resolveDirection(anchor: BoundingBox, frameWidth: Int, frameHeight: Int): MoveDirection? {
+    private fun resolveDirection(
+        anchor: BoundingBox,
+        frameWidth: Int,
+        frameHeight: Int,
+        isEdgeClipped: Boolean = false
+    ): MoveDirection? {
+        val edgeX = (frameWidth * EDGE_CLIP_MARGIN_RATIO).toInt()
+        val edgeY = (frameHeight * EDGE_CLIP_MARGIN_RATIO).toInt()
         return when {
             anchor.height < 16 || anchor.width < (frameWidth * 0.10) -> MoveDirection.CLOSER
             anchor.width > (frameWidth * 0.92) -> MoveDirection.FARTHER
+            isEdgeClipped && anchor.left <= edgeX && anchor.right >= frameWidth - edgeX -> MoveDirection.FARTHER
+            isEdgeClipped && anchor.left <= edgeX -> MoveDirection.LEFT
+            isEdgeClipped && anchor.right >= frameWidth - edgeX -> MoveDirection.RIGHT
+            isEdgeClipped && anchor.top <= edgeY -> MoveDirection.FORWARD
+            isEdgeClipped && anchor.bottom >= frameHeight - edgeY -> MoveDirection.BACKWARD
             anchor.centerX < (frameWidth * 0.28) -> MoveDirection.LEFT
             anchor.centerX > (frameWidth * 0.72) -> MoveDirection.RIGHT
             anchor.centerY < (frameHeight * 0.25) -> MoveDirection.FORWARD
@@ -359,11 +417,11 @@ class ScanGuidanceEngine {
         }
     }
 
-    private fun pushCandidate(pin: String?) {
+    private fun pushCandidate(candidate: CandidateObservation?) {
         if (recentCandidates.size >= CANDIDATE_WINDOW_SIZE) {
             recentCandidates.removeFirst()
         }
-        recentCandidates.addLast(pin)
+        recentCandidates.addLast(candidate)
     }
 
     companion object {
@@ -386,7 +444,12 @@ class ScanGuidanceEngine {
         const val LOW_LIGHT_LUMA_THRESHOLD = 45
         const val LOW_LIGHT_HOLD_MS = 1800L
 
+        const val BLANK_CARD_LUMA_THRESHOLD = 155
+        const val BLANK_CARD_HINT_DELAY_MS = 4200L
+
         const val STABILITY_TOLERANCE_RATIO = 0.035f
+        const val EDGE_CLIP_MARGIN_RATIO = 0.06f
         const val CANDIDATE_WINDOW_SIZE = 4
+        const val CANDIDATE_SCORE_CONTEST_MARGIN = 25
     }
 }

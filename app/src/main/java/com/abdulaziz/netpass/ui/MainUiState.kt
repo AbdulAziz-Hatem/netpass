@@ -25,7 +25,7 @@ data class MainUiState(
     val isLoggingIn: Boolean = false,
     val torchEnabled: Boolean = false,
     val userManuallyDisabledTorch: Boolean = false,
-    val currentZoom: Float = 2.0f,
+    val currentZoom: Float = 1.0f,
     val instantCaptureCounter: Int = 0,
     val radarLevel: RadarLevel = RadarLevel.IDLE,
     val cameraOverlayStatus: String = "",
