@@ -125,7 +125,7 @@ class VoucherAnalyzer(
         }
 
         val frameReleased = AtomicBoolean(false)
-        fun releaseFrame() {
+        val releaseFrame: () -> Unit = {
             if (frameReleased.compareAndSet(false, true)) {
                 try {
                     imageProxy.close()
@@ -154,7 +154,7 @@ class VoucherAnalyzer(
                         frameWidth = frameWidth,
                         frameHeight = frameHeight,
                         averageLuma = averageLuma,
-                        releaseFrame = ::releaseFrame
+                        releaseFrame = releaseFrame
                     )
                 }
                 .addOnFailureListener(analysisWorkerExecutor) { e ->
