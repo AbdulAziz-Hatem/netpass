@@ -5,10 +5,15 @@ object VoucherValidator {
     const val MIN_ALLOWED_LENGTH = 4
     const val MAX_ALLOWED_LENGTH = 20
 
-    private val DIGIT_SEPARATOR_REGEX = Regex("""(?<=\d)[\s\-_.:]+(?=\d)""")
-    private val HARD_SEPARATOR_REGEX = Regex("""[-_.:]""")
-    private val CHUNK_RUN_BOUNDED_REGEX = Regex("""(?<![A-Za-z0-9])\d+(?:[\s\-_.:]+\d+)*(?![A-Za-z0-9])""")
-    private val CHUNK_OR_SEP_REGEX = Regex("""\d+|[\s\-_.:]+""")
+    private val DIGIT_SEPARATOR_REGEX = Regex("""(?<=\d)[\s\-_:.]+(?=\d)""")
+    private val HARD_SEPARATOR_REGEX = Regex("""[-_:.]""")
+    private val CHUNK_RUN_BOUNDED_REGEX = Regex("""(?<![A-Za-z0-9])\d+(?:[\s\-_:.]+\d+)*(?![A-Za-z0-9])""")
+    private val CHUNK_OR_SEP_REGEX = Regex("""\d+|[\s\-_:.]+""")
+    private val DATE_SPLIT_REGEX = Regex("""\s*[/-]\s*""")
+    private val WHITESPACE_SPLIT_REGEX = Regex("""\s+""")
+    private val SERIAL_LABEL_PREFIX_REGEX = Regex(
+        """(?i)(?<![A-Za-z0-9\u0600-\u06FF])(?:#|no\s*(?::|\.)|s\s*/\s*n\s*(?::|\.)?|sn\s*(?::|\.)?|id\s*(?::|\.)|serial\s*(?:no\.?|#)?\s*(?::|\.)?|رقم\s*(?:التسلسل|تسلسلي|السيريال)\s*(?::|\.)?|تسلسلي\s*(?::|\.)?|سيريال\s*(?::|\.)?)[\s|\[\]]*"""
+    )
 
     private val YEMEN_MOBILE_REGEX = Regex("""^(?:77|78|73|71|70)\d{7}$""")
     private val YEMEN_LANDLINE_REGEX = Regex("""^0[1-7]\d{6}$""")
@@ -133,11 +138,33 @@ object VoucherValidator {
         if (cleanCandidate.length <= 6 && cleanCandidate.startsWith("00")) return true
 
         val normalizedLine = convertEasternDigitsPreservingText(lineText)
-        val digitsWithOptionalSep = cleanCandidate.toCharArray().joinToString("""[\s\-_.:]*""")
-        val serialPrefixRegex = Regex(
-            """(?i)(?:^|[^a-z0-9\u0600-\u06FF])(?:#|no\s*[.:]|s\s*/\s*n\s*[:.]?|sn\s*[:.]?|id\s*[:.]|serial\s*(?:no\.?|#)?\s*[:.]?|رقم\s*(?:التسلسل|تسلسلي|السيريال)\s*[:.]?|تسلسلي\s*[:.]?|سيريال\s*[:.]?)\s*[|\[\]]*$digitsWithOptionalSep(?!\d)"""
-        )
-        return serialPrefixRegex.containsMatchIn(normalizedLine)
+        return SERIAL_LABEL_PREFIX_REGEX.findAll(normalizedLine).any { match ->
+            matchesSeparatedDigitsAt(normalizedLine, match.range.last + 1, cleanCandidate)
+        }
+    }
+
+    private fun matchesSeparatedDigitsAt(
+        line: String,
+        startIndex: Int,
+        digits: String
+    ): Boolean {
+        var pos = startIndex
+        if (pos >= line.length || line[pos] != digits[0]) return false
+        pos++
+
+        for (digitIdx in 1 until digits.length) {
+            while (pos < line.length && isDigitJoinSeparator(line[pos])) {
+                pos++
+            }
+            if (pos >= line.length || line[pos] != digits[digitIdx]) return false
+            pos++
+        }
+
+        return pos >= line.length || line[pos] !in '0'..'9'
+    }
+
+    private fun isDigitJoinSeparator(ch: Char): Boolean {
+        return ch.isWhitespace() || ch == '-' || ch == '_' || ch == '.' || ch == ':'
     }
 
     fun isValidPin(
@@ -665,13 +692,13 @@ object VoucherValidator {
         }
 
         result = DATE_CANDIDATE_REGEX.replace(result) { match ->
-            val parts = match.value.split(Regex("""\s*[/-]\s*""")).mapNotNull { it.toIntOrNull() }
+            val parts = match.value.split(DATE_SPLIT_REGEX).mapNotNull { it.toIntOrNull() }
             val isCalendarDate = parts.size == 3 && isPlausibleDateParts(parts)
             if (isCalendarDate) " ".repeat(match.value.length) else match.value
         }
 
         result = SPACED_DATE_REGEX.replace(result) { match ->
-            val parts = match.value.trim().split(Regex("""\s+""")).mapNotNull { it.toIntOrNull() }
+            val parts = match.value.trim().split(WHITESPACE_SPLIT_REGEX).mapNotNull { it.toIntOrNull() }
             val isSpacedDate = parts.size == 3 && isPlausibleSpacedDateParts(parts)
             if (isSpacedDate) " ".repeat(match.value.length) else match.value
         }

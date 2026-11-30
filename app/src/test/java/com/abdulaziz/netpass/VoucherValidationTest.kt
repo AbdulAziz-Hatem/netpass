@@ -348,5 +348,31 @@ class VoucherValidationTest {
         assertTrue(VoucherValidator.isLikelySerialToken("ID: 407573", "407573"))
         assertTrue(VoucherValidator.isLikelySerialToken("004075", "004075"))
         assertFalse(VoucherValidator.isLikelySerialToken("PIN: 8492017", "8492017"))
+        assertFalse(VoucherValidator.isLikelySerialToken("|29079417|", "2907941"))
+    }
+
+    @Test
+    fun isLikelySerialToken_handlesSeparatorsArabicAndBoundaries() {
+        assertTrue(VoucherValidator.isLikelySerialToken("SN: 40 75-73", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("Serial No. [407573]", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("رقم التسلسل: 407573", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("سيريال: 407573", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("Item # SN: 407573", "407573"))
+        assertFalse(VoucherValidator.isLikelySerialToken("S/N: 29079417", "2907941"))
+        assertFalse(VoucherValidator.isLikelySerialToken("SN: 407573 PIN: 2907941", "2907941"))
+    }
+
+    @Test
+    fun voucherValidatorRegexes_avoidIcuPosixPropertyDelimiters() {
+        val regexFields = VoucherValidator::class.java.declaredFields
+            .mapNotNull { field ->
+                field.isAccessible = true
+                (field.get(VoucherValidator) as? Regex)?.let { field.name to it.pattern }
+            }
+        assertTrue(regexFields.isNotEmpty())
+        for ((name, pattern) in regexFields) {
+            assertFalse("$name contains ICU POSIX property opener '[:'", pattern.contains("[:"))
+            assertFalse("$name contains ICU POSIX property closer ':]'", pattern.contains(":]"))
+        }
     }
 }
