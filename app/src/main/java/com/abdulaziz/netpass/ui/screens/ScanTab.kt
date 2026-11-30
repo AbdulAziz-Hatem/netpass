@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.role
@@ -80,18 +79,11 @@ fun ScanTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val scanCardDesc = stringResource(R.string.cd_scan_card)
     val pinStateDesc = if (pinText.isEmpty()) {
         stringResource(R.string.pin_field_empty_state)
     } else {
         stringResource(R.string.pin_field_digits_state, pinText.length)
     }
-    val loginButtonDesc = if (isLoggingIn) {
-        stringResource(R.string.cd_login_in_progress)
-    } else {
-        stringResource(R.string.cd_login_action)
-    }
-    val cancelLoginDesc = stringResource(R.string.cd_cancel_login)
 
     LazyColumn(
         modifier = modifier
@@ -108,7 +100,6 @@ fun ScanTab(
                     .clickable(onClick = onStartScan)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
-                        contentDescription = scanCardDesc
                     },
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -166,16 +157,10 @@ fun ScanTab(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.pin_field_label),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
                     OutlinedTextField(
                         value = pinText,
                         onValueChange = onPinChange,
+                        label = { Text(stringResource(R.string.pin_field_label)) },
                         placeholder = {
                             Text(
                                 text = stringResource(R.string.pin_field_placeholder),
@@ -209,12 +194,8 @@ fun ScanTab(
                         enabled = !isLoggingIn && pinText.isNotEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
-                            .minimumInteractiveComponentSize()
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = loginButtonDesc
-                            },
+                            .heightIn(min = 56.dp)
+                            .minimumInteractiveComponentSize(),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary
@@ -248,9 +229,8 @@ fun ScanTab(
                             onClick = onCancelLogin,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
-                                .minimumInteractiveComponentSize()
-                                .semantics { contentDescription = cancelLoginDesc },
+                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize(),
                             shape = RoundedCornerShape(16.dp)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -271,7 +251,7 @@ fun ScanTab(
                         enabled = pinText.isNotEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .minimumInteractiveComponentSize(),
                         shape = RoundedCornerShape(16.dp)
                     ) {

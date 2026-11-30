@@ -42,7 +42,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -163,10 +162,9 @@ fun CameraScanOverlay(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .clickable(onClick = onToggleZoom)
+                        .clickable(role = Role.Button, onClick = onToggleZoom)
                         .minimumInteractiveComponentSize()
                         .semantics {
-                            role = Role.Button
                             contentDescription = zoomDesc
                         }
                 ) {
@@ -189,7 +187,8 @@ fun CameraScanOverlay(
                             },
                             color = Color.White,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clearAndSetSemantics {}
                         )
                     }
                 }
@@ -246,7 +245,7 @@ fun CameraScanOverlay(
                 onClick = onInstantCapture,
                 modifier = Modifier
                     .fillMaxWidth(0.78f)
-                    .height(56.dp)
+                    .heightIn(min = 56.dp)
                     .minimumInteractiveComponentSize(),
                 shape = RoundedCornerShape(28.dp),
                 colors = ButtonDefaults.buttonColors(

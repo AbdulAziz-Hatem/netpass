@@ -36,7 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -129,13 +131,26 @@ fun HistoryTab(
             val dateStr = dateFormatter.format(Date(item.timestamp))
             val spokenPin = VoucherValidator.formatPinForSpeech(item.pin, isArabic)
             val itemDesc = stringResource(R.string.cd_history_item, spokenPin, dateStr)
-            val copyDesc = stringResource(R.string.cd_copy_pin, spokenPin)
-            val reLoginDesc = stringResource(R.string.cd_relogin_pin, spokenPin)
+            val copyDesc = stringResource(R.string.cd_copy_pin)
+            val reLoginDesc = stringResource(R.string.cd_relogin_pin)
 
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics(mergeDescendants = true) { contentDescription = itemDesc },
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = itemDesc
+                        customActions = listOf(
+                            CustomAccessibilityAction(copyDesc) {
+                                copyVoucherPinToClipboard(context, item.pin)
+                                onCopySuccess()
+                                true
+                            },
+                            CustomAccessibilityAction(reLoginDesc) {
+                                onReLogin(item.pin)
+                                true
+                            }
+                        )
+                    },
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Row(

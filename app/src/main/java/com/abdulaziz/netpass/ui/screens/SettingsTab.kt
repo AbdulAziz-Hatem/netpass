@@ -59,7 +59,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -171,7 +170,6 @@ fun SettingsTab(
             SettingsQuickLinkCard(
                 title = stringResource(R.string.card_onboarding_title),
                 subtitle = stringResource(R.string.card_onboarding_subtitle),
-                accessibilityDescription = stringResource(R.string.card_onboarding_cd),
                 icon = Icons.Default.HelpOutline,
                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                 iconContainerColor = MaterialTheme.colorScheme.primary,
@@ -185,7 +183,6 @@ fun SettingsTab(
             SettingsQuickLinkCard(
                 title = stringResource(R.string.card_about_title),
                 subtitle = stringResource(R.string.card_about_subtitle),
-                accessibilityDescription = stringResource(R.string.card_about_cd),
                 icon = Icons.Default.Info,
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f),
@@ -609,7 +606,6 @@ private fun HardwareTestbedCard(feedback: FeedbackController) {
 private fun SettingsQuickLinkCard(
     title: String,
     subtitle: String,
-    accessibilityDescription: String,
     icon: ImageVector,
     containerColor: Color,
     iconContainerColor: Color,
@@ -626,7 +622,6 @@ private fun SettingsQuickLinkCard(
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = accessibilityDescription
             }
     ) {
         Row(
