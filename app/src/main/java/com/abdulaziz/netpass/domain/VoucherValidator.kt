@@ -396,15 +396,15 @@ object VoucherValidator {
 
         var idx = 0
         while (idx < pieces.size) {
-            val piece = pieces[idx]
-            if (piece !is SegmentPiece.DigitRun) {
+            val piece = pieces[idx] as? SegmentPiece.DigitRun
+            if (piece == null) {
                 idx++
                 continue
             }
 
             // First coalesce any compatible hard-separated adjacent DigitRuns
             val hardMergedDigits = StringBuilder(piece.digits)
-            var currentRun = piece
+            var currentRun: SegmentPiece.DigitRun = piece
             var mergedWithHard = piece.hadHardJoin
 
             var scanIdx = idx + 1
@@ -451,7 +451,7 @@ object VoucherValidator {
             // Try building a whitespace-separated balanced run starting at idx
             val spaceRun = mutableListOf(piece)
             var lastBox = piece.box
-            var lastRun = piece
+            var lastRun: SegmentPiece.DigitRun = piece
             var nextSearchIdx = idx + 1
 
             while (nextSearchIdx < pieces.size) {
