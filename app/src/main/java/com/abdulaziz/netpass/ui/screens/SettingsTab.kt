@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
@@ -37,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -485,6 +489,19 @@ private fun MikrotikSettingsCard(
     }
 }
 
+private data class PinLengthPreset(
+    val min: Int,
+    val max: Int,
+    val labelRes: Int
+)
+
+private val PIN_LENGTH_PRESETS = listOf(
+    PinLengthPreset(min = 7, max = 7, labelRes = R.string.preset_pin_7),
+    PinLengthPreset(min = 10, max = 10, labelRes = R.string.preset_pin_10),
+    PinLengthPreset(min = 12, max = 12, labelRes = R.string.preset_pin_12),
+    PinLengthPreset(min = 7, max = 14, labelRes = R.string.preset_pin_auto)
+)
+
 @Composable
 private fun PinLengthSettingsCard(
     settings: AppSettings,
@@ -534,6 +551,62 @@ private fun PinLengthSettingsCard(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.semantics { heading() }
             )
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PIN_LENGTH_PRESETS.chunked(2).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val isSelected = settings.minLen == preset.min && settings.maxLen == preset.max
+                            val onPresetClick = {
+                                val minText = preset.min.toString()
+                                val maxText = preset.max.toString()
+                                minLenInput = minText
+                                maxLenInput = maxText
+                                commitRangeIfValid(minText, maxText)
+                            }
+                            val btnModifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .semantics { selected = isSelected }
+                            val btnShape = RoundedCornerShape(12.dp)
+
+                            if (isSelected) {
+                                FilledTonalButton(
+                                    onClick = onPresetClick,
+                                    modifier = btnModifier,
+                                    shape = btnShape
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(preset.labelRes),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onPresetClick,
+                                    modifier = btnModifier,
+                                    shape = btnShape
+                                ) {
+                                    Text(text = stringResource(preset.labelRes))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

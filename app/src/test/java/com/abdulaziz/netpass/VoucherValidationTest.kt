@@ -1,5 +1,6 @@
 package com.abdulaziz.netpass
 
+import com.abdulaziz.netpass.domain.ElementSegment
 import com.abdulaziz.netpass.domain.VoucherValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -204,5 +205,148 @@ class VoucherValidationTest {
             isCenteredY = true
         )
         assertTrue("Actual PIN line must outscore support line in same block", pinLineScore > supportLineScore)
+    }
+
+    @Test
+    fun isValidPin_acceptsTenDigitPinsStartingWithYemeniPrefixesWhileRejectingPhones() {
+        assertTrue(VoucherValidator.isValidPin("7749201835", minLen = 7, maxLen = 14))
+        assertTrue(VoucherValidator.isValidPin("7349201835", minLen = 7, maxLen = 14))
+        assertTrue(VoucherValidator.isValidPin("7149201835", minLen = 7, maxLen = 14))
+        assertTrue(VoucherValidator.isValidPin("7849201835", minLen = 7, maxLen = 14))
+        assertTrue(VoucherValidator.isValidPin("7049201835", minLen = 7, maxLen = 14))
+        assertTrue(VoucherValidator.isValidPin("0149201835", minLen = 7, maxLen = 14))
+
+        assertFalse(VoucherValidator.isValidPin("771234567", minLen = 7, maxLen = 14))
+        assertFalse(VoucherValidator.isValidPin("731234567", minLen = 7, maxLen = 14))
+        assertFalse(VoucherValidator.isValidPin("711234567", minLen = 7, maxLen = 14))
+        assertFalse(VoucherValidator.isValidPin("01234567", minLen = 7, maxLen = 14))
+        assertFalse(VoucherValidator.isValidPin("96701234567", minLen = 7, maxLen = 14))
+    }
+
+    @Test
+    fun extractCandidatesFromLine_stripsPipeAndBracketBorderArtifactsWithoutTurningIntoOne() {
+        assertEquals(
+            listOf("29079417"),
+            VoucherValidator.extractCandidatesFromLine("|29079417", minLen = 4, maxLen = 14)
+        )
+        assertEquals(
+            listOf("4012"),
+            VoucherValidator.extractCandidatesFromLine("|4012|", minLen = 4, maxLen = 14)
+        )
+        assertEquals(
+            listOf("2907941758"),
+            VoucherValidator.extractCandidatesFromLine("[2907941758]", minLen = 4, maxLen = 14)
+        )
+    }
+
+    @Test
+    fun extractCandidatesFromLine_preventsDangerousSpaceMergingAcrossColumns() {
+        assertEquals(
+            listOf("8492019"),
+            VoucherValidator.extractCandidatesFromLine("500 8492019", minLen = 4, maxLen = 14)
+        )
+        assertEquals(
+            emptyList<String>(),
+            VoucherValidator.extractCandidatesFromLine("800 7", minLen = 4, maxLen = 14)
+        )
+        assertEquals(
+            emptyList<String>(),
+            VoucherValidator.extractCandidatesFromLine("771234567 / 731234567", minLen = 4, maxLen = 14)
+        )
+    }
+
+    @Test
+    fun extractCandidatesFromLine_masksSpacedDatesAndWholeNumberUnits() {
+        assertEquals(
+            emptyList<String>(),
+            VoucherValidator.extractCandidatesFromLine("21 10 2026", minLen = 4, maxLen = 14)
+        )
+        assertEquals(
+            emptyList<String>(),
+            VoucherValidator.extractCandidatesFromLine("2026 11 30", minLen = 4, maxLen = 14)
+        )
+        assertEquals(
+            emptyList<String>(),
+            VoucherValidator.extractCandidatesFromLine("800MB 500YR 200RY 24H 7D 1024KB", minLen = 4, maxLen = 14)
+        )
+    }
+
+    @Test
+    fun evaluateCandidateScore_rejectsCenteredLargeDenominations() {
+        val score1000 = VoucherValidator.evaluateCandidateScore(
+            candidate = "1000",
+            lineText = "1000",
+            blockText = "1000",
+            lineHeight = 90,
+            isCenteredX = true,
+            isCenteredY = true
+        )
+        val score5000 = VoucherValidator.evaluateCandidateScore(
+            candidate = "5000",
+            lineText = "5000",
+            blockText = "5000",
+            lineHeight = 90,
+            isCenteredX = true,
+            isCenteredY = true
+        )
+        assertTrue("Centered large 1000 denomination must not score positive", score1000 < 0)
+        assertTrue("Centered large 5000 denomination must not score positive", score5000 < 0)
+        assertTrue(VoucherValidator.isLikelyDenomination("1000"))
+        assertTrue(VoucherValidator.isLikelyDenomination("50"))
+    }
+
+    @Test
+    fun extractCandidatesFromSegments_respectsGapsHeightMismatchAndSeparators() {
+        // Wide horizontal gap prevents merging two 4-digit columns
+        val wideGap = VoucherValidator.extractCandidatesFromSegments(
+            lineText = "1234 5678",
+            elements = listOf(
+                ElementSegment("1234", left = 20, top = 100, right = 120, bottom = 140),
+                ElementSegment("5678", left = 260, top = 100, right = 360, bottom = 140)
+            ),
+            lineHeight = 40,
+            minLen = 7,
+            maxLen = 14
+        )
+        assertEquals(emptyList<String>(), wideGap)
+
+        // Height mismatch (< 0.65) prevents merging
+        val heightMismatch = VoucherValidator.extractCandidatesFromSegments(
+            lineText = "1234 5678",
+            elements = listOf(
+                ElementSegment("1234", left = 20, top = 100, right = 120, bottom = 140),
+                ElementSegment("5678", left = 135, top = 110, right = 210, bottom = 132)
+            ),
+            lineHeight = 40,
+            minLen = 7,
+            maxLen = 14
+        )
+        assertEquals(emptyList<String>(), heightMismatch)
+
+        // Balanced nearby chunks merge cleanly
+        val tightBalanced = VoucherValidator.extractCandidatesFromSegments(
+            lineText = "1234 5678 90",
+            elements = listOf(
+                ElementSegment("1234", left = 20, top = 100, right = 120, bottom = 140),
+                ElementSegment("5678", left = 135, top = 100, right = 235, bottom = 140),
+                ElementSegment("90", left = 250, top = 100, right = 300, bottom = 140)
+            ),
+            lineHeight = 40,
+            minLen = 7,
+            maxLen = 14
+        )
+        assertEquals(listOf("1234567890"), tightBalanced)
+    }
+
+    @Test
+    fun isLikelySerialToken_detectsPrefixesAndShortLeadingZeros() {
+        assertTrue(VoucherValidator.isLikelySerialToken("#1042", "1042"))
+        assertTrue(VoucherValidator.isLikelySerialToken("No. 407573", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("No: 407573", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("S/N: 407573", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("SN: 407573", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("ID: 407573", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("004075", "004075"))
+        assertFalse(VoucherValidator.isLikelySerialToken("PIN: 8492017", "8492017"))
     }
 }

@@ -5,16 +5,31 @@ object VoucherValidator {
     const val MIN_ALLOWED_LENGTH = 4
     const val MAX_ALLOWED_LENGTH = 20
 
-    private val DIGIT_SEPARATOR_REGEX = Regex("""(?<=\d)[\s\-_.:/]+(?=\d)""")
-    private val PHONE_NUMBER_REGEX = Regex("""^(77|78|73|71|70|01|02|03|04|05|06|07)\d{6,8}$""")
-    private val INTL_PHONE_REGEX = Regex("""^(?:00)?967\d{8,9}$""")
+    private val DIGIT_SEPARATOR_REGEX = Regex("""(?<=\d)[\s\-_.:]+(?=\d)""")
+    private val HARD_SEPARATOR_REGEX = Regex("""[-_.:]""")
+    private val CHUNK_RUN_BOUNDED_REGEX = Regex("""(?<![A-Za-z0-9])\d+(?:[\s\-_.:]+\d+)*(?![A-Za-z0-9])""")
+    private val CHUNK_OR_SEP_REGEX = Regex("""\d+|[\s\-_.:]+""")
+
+    private val YEMEN_MOBILE_REGEX = Regex("""^(?:77|78|73|71|70)\d{7}$""")
+    private val YEMEN_LANDLINE_REGEX = Regex("""^0[1-7]\d{6}$""")
+    private val INTL_PHONE_REGEX = Regex("""^(?:00)?967(?:7[01378]\d{7}|0?[1-7]\d{6})$""")
     private val SERVICE_CODE_REGEX = Regex("""^(101|102|107|501|601|701|800)\d*$""")
     private val CALENDAR_YEAR_REGEX = Regex("""^(202[4-9]|203[0-5])$""")
 
     private val IPV4_CANDIDATE_REGEX = Regex("""(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?!\d)""")
-    private val DATE_CANDIDATE_REGEX = Regex("""(?<!\d)(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?!\d)""")
+    private val DATE_CANDIDATE_REGEX = Regex(
+        """(?<!\d)(?:\d{4}\s*[/-]\s*\d{1,2}\s*[/-]\s*\d{1,2}|\d{1,2}\s*[/-]\s*\d{1,2}\s*[/-]\s*\d{2,4})(?!\d)"""
+    )
+    private val SPACED_DATE_REGEX = Regex(
+        """(?<!\d)(?:\d{4}\s+\d{1,2}\s+\d{1,2}|\d{1,2}\s+\d{1,2}\s+\d{4})(?!\d)"""
+    )
     private val TIME_CANDIDATE_REGEX = Regex("""(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)""")
-    private val UNIT_DECIMAL_REGEX = Regex("""(?i)(?<!\d)\d+\.\d{1,2}\s*(?:mb|gb|kb|tb|mbps|kbps|yer|yr|ريال|ميجا|جيجا)""")
+    private val UNIT_DECIMAL_REGEX = Regex(
+        """(?i)(?<!\d)\d+(?:\.\d{1,2})?\s*(?:mbps|kbps|mb|gb|kb|tb|yer|yr|ry|hrs|hr|days|day|h|d|ريال|ميجا|جيجا|كيلو|ساعة|ساعات|يوم|أيام|ايام)(?![A-Za-z0-9\u0600-\u06FF])"""
+    )
+
+    private val LEADING_BORDER_REGEX = Regex("""(?<![A-Za-z0-9])[|\[\]]+(?=[A-Za-z0-9])""")
+    private val TRAILING_BORDER_REGEX = Regex("""(?<=[A-Za-z0-9])[|\[\]]+(?![A-Za-z0-9])""")
     private val ALNUM_TOKEN_REGEX = Regex("""[A-Za-z0-9|]+""")
     private val OCR_CONFUSABLE_CHARS = setOf('O', 'o', 'I', 'l', '|', 'S', 's', 'B')
 
@@ -33,8 +48,30 @@ object VoucherValidator {
     )
 
     private val ROUND_DENOMINATIONS = setOf(
-        "100", "200", "250", "300", "500", "1000", "1500", "2000", "2500", "3000", "5000", "10000"
+        "50", "100", "150", "200", "250", "300", "350", "400", "500", "600",
+        "700", "750", "800", "1000", "1200", "1500", "2000", "2500", "3000",
+        "4000", "5000", "10000"
     )
+
+    private data class DigitGroup(
+        val digits: String,
+        val hadHardJoin: Boolean
+    )
+
+    private sealed class SegmentPiece {
+        data class DigitRun(
+            val digits: String,
+            val box: ElementSegment,
+            val hadHardJoin: Boolean,
+            val leadingHardSep: Boolean,
+            val trailingHardSep: Boolean,
+            val leadingBreak: Boolean,
+            val trailingBreak: Boolean
+        ) : SegmentPiece()
+
+        data class HardSep(val box: ElementSegment) : SegmentPiece()
+        data object Break : SegmentPiece()
+    }
 
     fun normalizeBounds(minLen: Int, maxLen: Int): Pair<Int, Int> {
         val safeMin = minLen.coerceIn(MIN_ALLOWED_LENGTH, MAX_ALLOWED_LENGTH)
@@ -74,7 +111,33 @@ object VoucherValidator {
     }
 
     fun cleanOcrMistakes(text: String): String {
-        return repairMixedDigitTokens(convertEasternDigitsPreservingText(text))
+        val asciiDigitsPreserved = convertEasternDigitsPreservingText(text)
+        val borderCleaned = stripBorderArtifacts(asciiDigitsPreserved)
+        return repairMixedDigitTokens(borderCleaned)
+    }
+
+    fun isLikelyDenomination(digits: String): Boolean {
+        val normalized = convertEasternDigitsPreservingText(digits).trim()
+        return normalized in ROUND_DENOMINATIONS
+    }
+
+    fun isLikelyPhone(digits: String): Boolean {
+        return YEMEN_MOBILE_REGEX.matches(digits) ||
+            YEMEN_LANDLINE_REGEX.matches(digits) ||
+            INTL_PHONE_REGEX.matches(digits)
+    }
+
+    fun isLikelySerialToken(lineText: String, candidate: String): Boolean {
+        val cleanCandidate = normalizeToAsciiDigits(candidate)
+        if (cleanCandidate.isEmpty()) return false
+        if (cleanCandidate.length <= 6 && cleanCandidate.startsWith("00")) return true
+
+        val normalizedLine = convertEasternDigitsPreservingText(lineText)
+        val digitsWithOptionalSep = cleanCandidate.toCharArray().joinToString("""[\s\-_.:]*""")
+        val serialPrefixRegex = Regex(
+            """(?i)(?:^|[^a-z0-9\u0600-\u06FF])(?:#|no\s*[.:]|s\s*/\s*n\s*[:.]?|sn\s*[:.]?|id\s*[:.]|serial\s*(?:no\.?|#)?\s*[:.]?|رقم\s*(?:التسلسل|تسلسلي|السيريال)\s*[:.]?|تسلسلي\s*[:.]?|سيريال\s*[:.]?)\s*[|\[\]]*$digitsWithOptionalSep(?!\d)"""
+        )
+        return serialPrefixRegex.containsMatchIn(normalizedLine)
     }
 
     fun isValidPin(
@@ -87,7 +150,7 @@ object VoucherValidator {
         if (!digits.all { it in '0'..'9' }) return false
         if (digits.all { it == digits[0] }) return false
         if (digits.startsWith("0000")) return false
-        if (PHONE_NUMBER_REGEX.matches(digits) || INTL_PHONE_REGEX.matches(digits)) return false
+        if (isLikelyPhone(digits)) return false
         if (SERVICE_CODE_REGEX.matches(digits)) return false
         if (digits.length == 4 && CALENDAR_YEAR_REGEX.matches(digits)) return false
         return true
@@ -111,7 +174,7 @@ object VoucherValidator {
 
         var score = 100
 
-        if (PHONE_NUMBER_REGEX.matches(candidate) || INTL_PHONE_REGEX.matches(candidate)) {
+        if (isLikelyPhone(candidate)) {
             score -= 150
         }
 
@@ -120,14 +183,16 @@ object VoucherValidator {
         }
 
         if (ROUND_DENOMINATIONS.contains(candidate)) {
-            score -= 120
+            score -= 260
         }
 
         val lowerLine = lineText.lowercase()
         val lowerBlock = blockText.lowercase()
 
+        val hasNegativeLineKeyword = NEGATIVE_CONTEXT_KEYWORDS.any { lowerLine.contains(it) }
         when {
-            NEGATIVE_CONTEXT_KEYWORDS.any { lowerLine.contains(it) } -> score -= 120
+            hasNegativeLineKeyword -> score -= 120
+            isLikelySerialToken(lineText, candidate) -> score -= 120
             NEGATIVE_CONTEXT_KEYWORDS.any { lowerBlock.contains(it) } -> score -= 50
         }
 
@@ -144,7 +209,8 @@ object VoucherValidator {
         // الأوزان المعيارية لأطوال كروت الميكروتك الشائعة
         when (candidate.length) {
             10, 12, 14 -> score += 45
-            8, 16 -> score += 30
+            7 -> score += 38
+            8, 16 -> score += 35
             6 -> score += 15
             else -> Unit
         }
@@ -159,41 +225,467 @@ object VoucherValidator {
     ): List<String> {
         val (safeMin, safeMax) = normalizeBounds(minLen, maxLen)
         val asciiDigitsPreserved = convertEasternDigitsPreservingText(lineText)
-        val masked = maskNonVoucherPatterns(asciiDigitsPreserved)
-        val repaired = repairMixedDigitTokens(masked)
-        val joined = repaired.replace(DIGIT_SEPARATOR_REGEX, "")
-        val tokenRegex = Regex("""\b\d{$safeMin,$safeMax}\b""")
+        val masked = maskNonVoucherPatternsPreservingLength(asciiDigitsPreserved)
+        val borderStripped = stripBorderArtifacts(masked)
+        val repaired = repairMixedDigitTokens(borderStripped)
 
-        return tokenRegex.findAll(joined)
-            .map { it.value }
+        return extractCandidatesFromRepairedText(repaired)
             .filter { isValidPin(it, safeMin, safeMax) }
-            .toList()
     }
 
-    private fun maskNonVoucherPatterns(text: String): String {
+    fun extractCandidatesFromSegments(
+        lineText: String,
+        elements: List<ElementSegment>,
+        lineHeight: Int,
+        minLen: Int = MIN_ALLOWED_LENGTH,
+        maxLen: Int = 16
+    ): List<String> {
+        val (safeMin, safeMax) = normalizeBounds(minLen, maxLen)
+        if (elements.isEmpty()) {
+            return extractCandidatesFromLine(lineText, safeMin, safeMax)
+        }
+
+        val asciiLine = convertEasternDigitsPreservingText(lineText)
+        val maskedLine = maskNonVoucherPatternsPreservingLength(asciiLine)
+        val pieces = mutableListOf<SegmentPiece>()
+        var cursor = 0
+        var prevMatchedEnd = -1
+
+        for (element in elements) {
+            val elAscii = convertEasternDigitsPreservingText(element.text)
+            val forwardIdx = if (elAscii.isNotEmpty()) asciiLine.indexOf(elAscii, cursor) else -1
+
+            val effectiveText: String
+            if (forwardIdx >= 0) {
+                if (prevMatchedEnd >= 0 && forwardIdx > prevMatchedEnd) {
+                    val between = maskedLine.substring(prevMatchedEnd, forwardIdx)
+                    emitBetweenPiece(between, element, pieces)
+                }
+                val slice = maskedLine.substring(forwardIdx, forwardIdx + elAscii.length)
+                cursor = forwardIdx + elAscii.length
+                prevMatchedEnd = cursor
+                if (slice.isBlank()) {
+                    pieces.add(SegmentPiece.Break)
+                    continue
+                }
+                effectiveText = slice
+            } else {
+                prevMatchedEnd = -1
+                val anyIdx = if (elAscii.isNotEmpty()) asciiLine.indexOf(elAscii) else -1
+                if (anyIdx >= 0 && maskedLine.substring(anyIdx, anyIdx + elAscii.length).isBlank()) {
+                    pieces.add(SegmentPiece.Break)
+                    continue
+                }
+                effectiveText = maskNonVoucherPatternsPreservingLength(elAscii)
+                if (effectiveText.isBlank()) {
+                    pieces.add(SegmentPiece.Break)
+                    continue
+                }
+            }
+
+            val cleaned = repairMixedDigitTokens(stripBorderArtifacts(effectiveText))
+            appendElementPieces(cleaned, element, pieces)
+        }
+
+        return mergeSegmentPieces(pieces, lineHeight)
+            .filter { isValidPin(it, safeMin, safeMax) }
+    }
+
+    private fun emitBetweenPiece(
+        between: String,
+        anchorBox: ElementSegment,
+        pieces: MutableList<SegmentPiece>
+    ) {
+        if (between.isBlank()) return
+        val hasBreakChar = between.any { it == '/' || it == '|' || it.isLetterOrDigit() }
+        if (hasBreakChar) {
+            pieces.add(SegmentPiece.Break)
+        } else if (HARD_SEPARATOR_REGEX.containsMatchIn(between)) {
+            pieces.add(SegmentPiece.HardSep(anchorBox))
+        }
+    }
+
+    private fun appendElementPieces(
+        cleaned: String,
+        element: ElementSegment,
+        pieces: MutableList<SegmentPiece>
+    ) {
+        if (!cleaned.any { it in '0'..'9' }) {
+            val trimmed = cleaned.trim()
+            if (trimmed.isNotEmpty() && trimmed.all { it in setOf('-', '_', '.', ':') }) {
+                pieces.add(SegmentPiece.HardSep(element))
+            } else {
+                pieces.add(SegmentPiece.Break)
+            }
+            return
+        }
+
+        val matches = CHUNK_RUN_BOUNDED_REGEX.findAll(cleaned).toList()
+        if (matches.isEmpty()) {
+            pieces.add(SegmentPiece.Break)
+            return
+        }
+
+        if (matches.size == 1) {
+            val match = matches[0]
+            val prefix = cleaned.substring(0, match.range.first)
+            val suffix = cleaned.substring(match.range.last + 1)
+            val leadingBreak = prefix.any { it == '/' || it == '|' || it.isLetterOrDigit() }
+            val leadingHardSep = !leadingBreak && HARD_SEPARATOR_REGEX.containsMatchIn(prefix)
+            val trailingBreak = suffix.any { it == '/' || it == '|' || it.isLetterOrDigit() }
+            val trailingHardSep = !trailingBreak && HARD_SEPARATOR_REGEX.containsMatchIn(suffix)
+
+            val groups = extractDigitGroupsFromRun(match.value)
+            if (groups.size == 1) {
+                pieces.add(
+                    SegmentPiece.DigitRun(
+                        digits = groups[0].digits,
+                        box = element,
+                        hadHardJoin = groups[0].hadHardJoin,
+                        leadingHardSep = leadingHardSep,
+                        trailingHardSep = trailingHardSep,
+                        leadingBreak = leadingBreak,
+                        trailingBreak = trailingBreak
+                    )
+                )
+            } else {
+                if (leadingBreak) pieces.add(SegmentPiece.Break)
+                for (candidate in coalesceDigitGroups(groups)) {
+                    pieces.add(
+                        SegmentPiece.DigitRun(
+                            digits = candidate,
+                            box = element,
+                            hadHardJoin = true,
+                            leadingHardSep = false,
+                            trailingHardSep = false,
+                            leadingBreak = true,
+                            trailingBreak = true
+                        )
+                    )
+                }
+                if (trailingBreak) pieces.add(SegmentPiece.Break)
+            }
+            return
+        }
+
+        pieces.add(SegmentPiece.Break)
+        for (match in matches) {
+            for (candidate in coalesceDigitGroups(extractDigitGroupsFromRun(match.value))) {
+                pieces.add(
+                    SegmentPiece.DigitRun(
+                        digits = candidate,
+                        box = element,
+                        hadHardJoin = true,
+                        leadingHardSep = false,
+                        trailingHardSep = false,
+                        leadingBreak = true,
+                        trailingBreak = true
+                    )
+                )
+            }
+            pieces.add(SegmentPiece.Break)
+        }
+    }
+
+    private fun mergeSegmentPieces(
+        pieces: List<SegmentPiece>,
+        lineHeight: Int
+    ): List<String> {
+        val result = mutableListOf<String>()
+        val maxWhitespaceGap = 1.6f * lineHeight.coerceAtLeast(10)
+
+        var idx = 0
+        while (idx < pieces.size) {
+            val piece = pieces[idx] as? SegmentPiece.DigitRun
+            if (piece == null) {
+                idx++
+                continue
+            }
+
+            // First coalesce any compatible hard-separated adjacent DigitRuns
+            val hardMergedDigits = StringBuilder(piece.digits)
+            var currentRun: SegmentPiece.DigitRun = piece
+            var mergedWithHard = piece.hadHardJoin
+
+            var scanIdx = idx + 1
+            while (scanIdx < pieces.size) {
+                var sawHardSep = false
+                var sawBreak = false
+                var nextRunIdx = scanIdx
+                while (nextRunIdx < pieces.size && pieces[nextRunIdx] !is SegmentPiece.DigitRun) {
+                    when (pieces[nextRunIdx]) {
+                        is SegmentPiece.HardSep -> sawHardSep = true
+                        is SegmentPiece.Break -> sawBreak = true
+                        is SegmentPiece.DigitRun -> Unit
+                    }
+                    nextRunIdx++
+                }
+                if (nextRunIdx >= pieces.size) break
+                val nextRun = pieces[nextRunIdx] as SegmentPiece.DigitRun
+                if (sawBreak || currentRun.trailingBreak || nextRun.leadingBreak) break
+
+                val hasHardLink = currentRun.trailingHardSep || nextRun.leadingHardSep || sawHardSep
+                if (!hasHardLink) break
+
+                if (!areSegmentsGeometricallyCompatible(currentRun.box, nextRun.box, maxWhitespaceGap * 2.5f)) {
+                    break
+                }
+                if (currentRun.digits.length == 1 && nextRun.digits.length >= 6 &&
+                    horizontalGapBetween(currentRun.box, nextRun.box) > 0
+                ) {
+                    break
+                }
+
+                hardMergedDigits.append(nextRun.digits)
+                currentRun = nextRun
+                mergedWithHard = true
+                scanIdx = nextRunIdx + 1
+            }
+
+            if (mergedWithHard || currentRun !== piece) {
+                result.add(hardMergedDigits.toString())
+                idx = scanIdx
+                continue
+            }
+
+            // Try building a whitespace-separated balanced run starting at idx
+            val spaceRun = mutableListOf(piece)
+            var lastBox = piece.box
+            var lastRun: SegmentPiece.DigitRun = piece
+            var nextSearchIdx = idx + 1
+
+            while (nextSearchIdx < pieces.size) {
+                var sawInterrupt = false
+                var nextRunIdx = nextSearchIdx
+                while (nextRunIdx < pieces.size && pieces[nextRunIdx] !is SegmentPiece.DigitRun) {
+                    when (pieces[nextRunIdx]) {
+                        is SegmentPiece.HardSep, is SegmentPiece.Break -> sawInterrupt = true
+                        is SegmentPiece.DigitRun -> Unit
+                    }
+                    nextRunIdx++
+                }
+                if (sawInterrupt || nextRunIdx >= pieces.size) break
+                val candidateNext = pieces[nextRunIdx] as SegmentPiece.DigitRun
+                val followedByHardSep = pieces.getOrNull(nextRunIdx + 1) is SegmentPiece.HardSep
+                if (lastRun.trailingBreak || lastRun.trailingHardSep ||
+                    candidateNext.leadingBreak || candidateNext.leadingHardSep ||
+                    candidateNext.trailingHardSep || followedByHardSep ||
+                    candidateNext.hadHardJoin
+                ) {
+                    break
+                }
+                if (!isSpaceChunkEligible(lastRun.digits) || !isSpaceChunkEligible(candidateNext.digits)) {
+                    break
+                }
+                if (!areSegmentsGeometricallyCompatible(lastBox, candidateNext.box, maxWhitespaceGap)) {
+                    break
+                }
+
+                spaceRun.add(candidateNext)
+                lastBox = candidateNext.box
+                lastRun = candidateNext
+                nextSearchIdx = nextRunIdx + 1
+            }
+
+            if (spaceRun.size >= 2) {
+                val mergedSpaceGroups = coalesceBalancedSpaceRun(spaceRun.map { it.digits })
+                result.addAll(mergedSpaceGroups)
+                idx = nextSearchIdx
+            } else {
+                result.add(piece.digits)
+                idx++
+            }
+        }
+
+        return result
+    }
+
+    private fun areSegmentsGeometricallyCompatible(
+        prev: ElementSegment,
+        next: ElementSegment,
+        maxGap: Float
+    ): Boolean {
+        val prevH = (prev.bottom - prev.top).coerceAtLeast(1)
+        val nextH = (next.bottom - next.top).coerceAtLeast(1)
+        val minH = minOf(prevH, nextH)
+        val maxH = maxOf(prevH, nextH)
+        if (minH.toFloat() / maxH.toFloat() < 0.65f) return false
+
+        val gap = horizontalGapBetween(prev, next)
+        return gap <= maxGap
+    }
+
+    private fun horizontalGapBetween(prev: ElementSegment, next: ElementSegment): Int {
+        val prevCenterX = (prev.left + prev.right) / 2f
+        val nextCenterX = (next.left + next.right) / 2f
+        return if (nextCenterX >= prevCenterX) {
+            next.left - prev.right
+        } else {
+            prev.left - next.right
+        }
+    }
+
+    private fun extractCandidatesFromRepairedText(repaired: String): List<String> {
+        val results = mutableListOf<String>()
+        for (match in CHUNK_RUN_BOUNDED_REGEX.findAll(repaired)) {
+            val groups = extractDigitGroupsFromRun(match.value)
+            results.addAll(coalesceDigitGroups(groups))
+        }
+        return results
+    }
+
+    private fun extractDigitGroupsFromRun(runText: String): List<DigitGroup> {
+        val tokens = CHUNK_OR_SEP_REGEX.findAll(runText).map { it.value }.toList()
+        if (tokens.isEmpty()) return emptyList()
+        if (tokens.size == 1) return listOf(DigitGroup(tokens[0], hadHardJoin = false))
+
+        var allHardJoinable = true
+        var idxCheck = 1
+        while (idxCheck + 1 < tokens.size) {
+            val sep = tokens[idxCheck]
+            val prevLen = tokens[idxCheck - 1].length
+            val nextLen = tokens[idxCheck + 1].length
+            val isListPrefix = sep.any { it.isWhitespace() } && prevLen == 1 && nextLen >= 6
+            if (!HARD_SEPARATOR_REGEX.containsMatchIn(sep) || isListPrefix) {
+                allHardJoinable = false
+                break
+            }
+            idxCheck += 2
+        }
+        if (allHardJoinable) {
+            return listOf(DigitGroup(runText.replace(DIGIT_SEPARATOR_REGEX, ""), hadHardJoin = true))
+        }
+
+        val groups = mutableListOf<DigitGroup>()
+        var currentDigits = StringBuilder(tokens[0])
+        var currentHardJoined = false
+
+        var i = 1
+        while (i + 1 < tokens.size) {
+            val sep = tokens[i]
+            val nextDigits = tokens[i + 1]
+            val isHardSep = HARD_SEPARATOR_REGEX.containsMatchIn(sep)
+            val isListPrefix = sep.any { it.isWhitespace() } &&
+                currentDigits.length == 1 &&
+                nextDigits.length >= 6
+
+            if (isHardSep && !isListPrefix) {
+                currentDigits.append(nextDigits)
+                currentHardJoined = true
+            } else {
+                groups.add(DigitGroup(currentDigits.toString(), currentHardJoined))
+                currentDigits = StringBuilder(nextDigits)
+                currentHardJoined = false
+            }
+            i += 2
+        }
+        groups.add(DigitGroup(currentDigits.toString(), currentHardJoined))
+        return groups
+    }
+
+    private fun coalesceDigitGroups(groups: List<DigitGroup>): List<String> {
+        if (groups.isEmpty()) return emptyList()
+        if (groups.size == 1) return listOf(groups[0].digits)
+
+        val result = mutableListOf<String>()
+        var i = 0
+        while (i < groups.size) {
+            val g = groups[i]
+            if (g.hadHardJoin || !isSpaceChunkEligible(g.digits)) {
+                result.add(g.digits)
+                i++
+                continue
+            }
+
+            val run = mutableListOf(g.digits)
+            var j = i + 1
+            while (j < groups.size) {
+                val next = groups[j]
+                if (next.hadHardJoin || !isSpaceChunkEligible(next.digits)) break
+                run.add(next.digits)
+                j++
+            }
+
+            if (run.size >= 2) {
+                result.addAll(coalesceBalancedSpaceRun(run))
+            } else {
+                result.add(g.digits)
+            }
+            i = j
+        }
+        return result
+    }
+
+    private fun isSpaceChunkEligible(digits: String): Boolean {
+        return digits.length in 2..5 &&
+            !isLikelyDenomination(digits) &&
+            !CALENDAR_YEAR_REGEX.matches(digits)
+    }
+
+    private fun coalesceBalancedSpaceRun(run: List<String>): List<String> {
+        if (run.size < 2) return run
+        val result = mutableListOf<String>()
+        var start = 0
+        while (start < run.size) {
+            val remaining = run.subList(start, run.size)
+            if (remaining.size < 2) {
+                result.addAll(remaining)
+                break
+            }
+            val maxLen = remaining.maxOf { it.length }
+            val minLen = remaining.minOf { it.length }
+            val firstTooShort = remaining[0].length < maxLen - 1
+            if (firstTooShort) {
+                result.add(remaining[0])
+                start++
+                continue
+            }
+            val balanced = (maxLen - minLen) <= 2 &&
+                !(remaining.size == 2 && remaining[0].length < remaining[1].length &&
+                    (remaining[1].length - remaining[0].length) > 1)
+            if (balanced) {
+                result.add(remaining.joinToString(""))
+                break
+            } else {
+                result.add(remaining[0])
+                start++
+            }
+        }
+        return result
+    }
+
+    private fun maskNonVoucherPatternsPreservingLength(text: String): String {
         var result = IPV4_CANDIDATE_REGEX.replace(text) { match ->
             val octets = match.value.split('.')
             val isValidIpv4 = octets.size == 4 && octets.all { part ->
                 val value = part.toIntOrNull()
                 value != null && value in 0..255 && (part.length == 1 || !part.startsWith('0'))
             }
-            if (isValidIpv4) " " else match.value
+            if (isValidIpv4) " ".repeat(match.value.length) else match.value
         }
 
         result = DATE_CANDIDATE_REGEX.replace(result) { match ->
-            val parts = match.value.split('/', '-').mapNotNull { it.toIntOrNull() }
+            val parts = match.value.split(Regex("""\s*[/-]\s*""")).mapNotNull { it.toIntOrNull() }
             val isCalendarDate = parts.size == 3 && isPlausibleDateParts(parts)
-            if (isCalendarDate) " " else match.value
+            if (isCalendarDate) " ".repeat(match.value.length) else match.value
+        }
+
+        result = SPACED_DATE_REGEX.replace(result) { match ->
+            val parts = match.value.trim().split(Regex("""\s+""")).mapNotNull { it.toIntOrNull() }
+            val isSpacedDate = parts.size == 3 && isPlausibleSpacedDateParts(parts)
+            if (isSpacedDate) " ".repeat(match.value.length) else match.value
         }
 
         result = TIME_CANDIDATE_REGEX.replace(result) { match ->
             val parts = match.value.split(':').mapNotNull { it.toIntOrNull() }
             val isTime = parts.size in 2..3 && parts[0] in 0..23 && parts[1] in 0..59 &&
                 (parts.size < 3 || parts[2] in 0..59)
-            if (isTime) " " else match.value
+            if (isTime) " ".repeat(match.value.length) else match.value
         }
 
-        return UNIT_DECIMAL_REGEX.replace(result, " ")
+        return UNIT_DECIMAL_REGEX.replace(result) { match ->
+            " ".repeat(match.value.length)
+        }
     }
 
     private fun isPlausibleDateParts(parts: List<Int>): Boolean {
@@ -203,6 +695,19 @@ object VoucherValidator {
             ((first in 1..31 && second in 1..12) || (first in 1..12 && second in 1..31))
         val hasShortYearLast = third in 20..35 && first in 1..31 && second in 1..12
         return hasYearFirst || hasYearLast || hasShortYearLast
+    }
+
+    private fun isPlausibleSpacedDateParts(parts: List<Int>): Boolean {
+        val (first, second, third) = parts
+        val hasYearFirst = first in 2020..2035 && second in 1..12 && third in 1..31
+        val hasYearLast = third in 2020..2035 &&
+            ((first in 1..31 && second in 1..12) || (first in 1..12 && second in 1..31))
+        return hasYearFirst || hasYearLast
+    }
+
+    private fun stripBorderArtifacts(text: String): String {
+        val noLeading = LEADING_BORDER_REGEX.replace(text, "")
+        return TRAILING_BORDER_REGEX.replace(noLeading, "")
     }
 
     private fun repairMixedDigitTokens(text: String): String {

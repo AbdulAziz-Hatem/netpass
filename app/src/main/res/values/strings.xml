@@ -70,6 +70,10 @@
     <string name="error_invalid_gateway">Enter valid IP or local host</string>
 
     <string name="settings_section_pin_length">PIN Length</string>
+    <string name="preset_pin_7">7 digits</string>
+    <string name="preset_pin_10">10 digits</string>
+    <string name="preset_pin_12">12 digits</string>
+    <string name="preset_pin_auto">Auto (7–14)</string>
     <string name="label_min_length">Min</string>
     <string name="label_max_length">Max</string>
     <string name="error_pin_length_range">Range 4–20, Min not greater than Max</string>
@@ -129,6 +133,7 @@
     <string name="msg_guide_hold_still">Target detected, hold still</string>
     <string name="msg_guide_hold_still_nudge">Hold steady</string>
     <string name="msg_guide_card_lost">Card lost</string>
+    <string name="msg_guide_blank_back">Blank side, flip card</string>
     <string name="msg_dir_closer">Closer</string>
     <string name="msg_dir_farther">Back</string>
     <string name="msg_dir_left">Left</string>

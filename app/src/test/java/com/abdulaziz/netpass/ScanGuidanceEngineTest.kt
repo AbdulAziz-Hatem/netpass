@@ -2,13 +2,18 @@ package com.abdulaziz.netpass
 
 import com.abdulaziz.netpass.camera.BoundingBox
 import com.abdulaziz.netpass.camera.CandidateObservation
+import com.abdulaziz.netpass.camera.CroppedRoiNv21
 import com.abdulaziz.netpass.camera.FrameAnalysisInput
 import com.abdulaziz.netpass.camera.MoveDirection
 import com.abdulaziz.netpass.camera.RadarLevel
+import com.abdulaziz.netpass.camera.RoiCropper
 import com.abdulaziz.netpass.camera.ScanGuidanceEngine
 import com.abdulaziz.netpass.camera.ScanGuidanceEvent
+import com.abdulaziz.netpass.domain.CardBox
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -180,5 +185,254 @@ class ScanGuidanceEngineTest {
             FrameAnalysisInput(1200L, width, height, true, 120, cand, centeredBox, isInstantCapture = true)
         )
         assertEquals("87654321", successCapture.capturedPin)
+    }
+
+    @Test
+    fun blankCardBackHint_firesOnceForBrightEmptyFramesAndNotForNormalLuma() {
+        val normalEngine = ScanGuidanceEngine()
+        assertNull(
+            normalEngine.onFrame(FrameAnalysisInput(1000L, width, height, false, 120, null, null)).guidanceEvent
+        )
+        assertEquals(
+            ScanGuidanceEvent.SearchingIdle,
+            normalEngine.onFrame(FrameAnalysisInput(4000L, width, height, false, 120, null, null)).guidanceEvent
+        )
+        assertNull(
+            normalEngine.onFrame(FrameAnalysisInput(5500L, width, height, false, 120, null, null)).guidanceEvent
+        )
+
+        val brightEngine = ScanGuidanceEngine()
+        val f1 = brightEngine.onFrame(
+            FrameAnalysisInput(1000L, width, height, false, 175, null, null)
+        )
+        assertNull(f1.guidanceEvent)
+
+        val f2 = brightEngine.onFrame(
+            FrameAnalysisInput(3200L, width, height, false, 170, null, null)
+        )
+        assertEquals(ScanGuidanceEvent.SearchingIdle, f2.guidanceEvent)
+
+        // >= 4200ms continuous bright featureless empty surface -> BlankCardBackHint fires once
+        val f3 = brightEngine.onFrame(
+            FrameAnalysisInput(5200L, width, height, false, 172, null, null)
+        )
+        assertEquals(ScanGuidanceEvent.BlankCardBackHint, f3.guidanceEvent)
+
+        // Must NOT fire again within the same scan session
+        val f4 = brightEngine.onFrame(
+            FrameAnalysisInput(11_500L, width, height, false, 180, null, null)
+        )
+        assertNotEquals(ScanGuidanceEvent.BlankCardBackHint, f4.guidanceEvent)
+
+        // reset() clears the one-shot hint flag
+        brightEngine.reset()
+        assertNull(
+            brightEngine.onFrame(FrameAnalysisInput(1000L, width, height, false, 160, null, null)).guidanceEvent
+        )
+        assertEquals(
+            ScanGuidanceEvent.BlankCardBackHint,
+            brightEngine.onFrame(FrameAnalysisInput(5200L, width, height, false, 160, null, null)).guidanceEvent
+        )
+    }
+
+    @Test
+    fun blankCardBackHint_resetsContinuousTimerWhenTextAppears() {
+        val engine = ScanGuidanceEngine()
+        assertNull(
+            engine.onFrame(FrameAnalysisInput(1000L, width, height, false, 170, null, null)).guidanceEvent
+        )
+
+        // Brief text frame resets the bright blank-surface streak
+        engine.onFrame(FrameAnalysisInput(4000L, width, height, true, 170, null, centeredBox))
+
+        // Only 0ms into new bright empty streak -> must not emit BlankCardBackHint yet
+        val afterText = engine.onFrame(
+            FrameAnalysisInput(5300L, width, height, false, 170, null, null)
+        )
+        assertNotEquals(ScanGuidanceEvent.BlankCardBackHint, afterText.guidanceEvent)
+
+        // 4200ms after the new streak started -> now emits BlankCardBackHint
+        val steadyBlank = engine.onFrame(
+            FrameAnalysisInput(9500L, width, height, false, 170, null, null)
+        )
+        assertEquals(ScanGuidanceEvent.BlankCardBackHint, steadyBlank.guidanceEvent)
+    }
+
+    @Test
+    fun consensusWindow_rejectsPrematureLockWhenLongerHigherScoringCandidateInWindow() {
+        val engine = ScanGuidanceEngine()
+        val longerHighScore = CandidateObservation("123456789012", centeredBox, 260)
+        val shorterLowerScore = CandidateObservation("12345678", centeredBox, 200)
+
+        // Frame 1: longer, higher-scoring candidate appears in recent window
+        val f1 = engine.onFrame(
+            FrameAnalysisInput(1000L, width, height, true, 120, longerHighScore, centeredBox)
+        )
+        assertNull(f1.capturedPin)
+
+        // Frames 2..4: shorter lower-scoring truncation repeats steadily
+        val f2 = engine.onFrame(
+            FrameAnalysisInput(1120L, width, height, true, 120, shorterLowerScore, centeredBox)
+        )
+        assertNull(f2.capturedPin)
+
+        val f3 = engine.onFrame(
+            FrameAnalysisInput(1240L, width, height, true, 120, shorterLowerScore, centeredBox)
+        )
+        assertNull(f3.capturedPin)
+
+        // Even at 3 matches & 3 steady frames, longer higher-scoring candidate in window blocks premature lock
+        val f4 = engine.onFrame(
+            FrameAnalysisInput(1360L, width, height, true, 120, shorterLowerScore, centeredBox)
+        )
+        assertNull(f4.capturedPin)
+
+        // Frame 5: once Frame 1 slides out of the 4-frame window, consistent candidate can lock
+        val f5 = engine.onFrame(
+            FrameAnalysisInput(1480L, width, height, true, 120, shorterLowerScore, centeredBox)
+        )
+        assertEquals("12345678", f5.capturedPin)
+    }
+
+    @Test
+    fun clippedHeroCandidate_steersUserInsteadOfLocking() {
+        val engine = ScanGuidanceEngine()
+        val leftClipped = BoundingBox(left = 4, top = 450, right = 580, bottom = 520)
+        val f1 = engine.onFrame(
+            FrameAnalysisInput(
+                nowMs = 1000L,
+                frameWidth = width,
+                frameHeight = height,
+                hasAnyText = true,
+                averageLuma = 120,
+                bestCandidate = null,
+                fallbackAnchorBox = leftClipped,
+                hasClippedHeroCandidate = true
+            )
+        )
+        assertNull(f1.capturedPin)
+        assertEquals(ScanGuidanceEvent.CardDetected(MoveDirection.LEFT), f1.guidanceEvent)
+        assertEquals(RadarLevel.TRACKING_FAR, f1.radarLevel)
+
+        val rightClipped = BoundingBox(left = 420, top = 450, right = 996, bottom = 520)
+        val f2 = engine.onFrame(
+            FrameAnalysisInput(
+                nowMs = 2000L,
+                frameWidth = width,
+                frameHeight = height,
+                hasAnyText = true,
+                averageLuma = 120,
+                bestCandidate = null,
+                fallbackAnchorBox = rightClipped,
+                hasClippedHeroCandidate = true
+            )
+        )
+        assertNull(f2.capturedPin)
+        assertEquals(ScanGuidanceEvent.Aligning(MoveDirection.RIGHT), f2.guidanceEvent)
+    }
+
+    @Test
+    fun roiCropper_mapRoiBoxToFullUpright_reversesScaleAndOffsetAcrossAllRotations() {
+        val sensorW = 1920
+        val sensorH = 1080
+        val scale = 1.5f
+
+        for (rotation in listOf(0, 90, 180, 270)) {
+            val isSwapped = rotation == 90 || rotation == 270
+            val fullUprightW = if (isSwapped) sensorH else sensorW
+            val fullUprightH = if (isSwapped) sensorW else sensorH
+
+            val rawCrop = RoiCropper.computeSensorCropRect(
+                sensorWidth = sensorW,
+                sensorHeight = sensorH,
+                rotationDegrees = rotation
+            )
+            assertNotNull("Sensor crop null for rotation=$rotation", rawCrop)
+            val sensorCrop = requireNotNull(rawCrop)
+
+            val cropW = sensorCrop.right - sensorCrop.left
+            val cropH = sensorCrop.bottom - sensorCrop.top
+            val outW = (cropW * scale).toInt()
+            val outH = (cropH * scale).toInt()
+            assertEquals("Even NV21 width for rotation=$rotation", 0, outW % 2)
+            assertEquals("Even NV21 height for rotation=$rotation", 0, outH % 2)
+
+            val crop = CroppedRoiNv21(
+                nv21Bytes = ByteArray(0),
+                width = outW,
+                height = outH,
+                sensorCropLeft = sensorCrop.left,
+                sensorCropTop = sensorCrop.top,
+                sensorCropWidth = cropW,
+                sensorCropHeight = cropH,
+                scaleFactor = scale
+            )
+
+            // Pick a target box strictly inside the upright crop area
+            val cropUpright = RoiCropper.sensorBoxToUprightBox(sensorCrop, rotation, sensorW, sensorH)
+            val expectedFullUpright = CardBox(
+                left = cropUpright.left + 120,
+                top = cropUpright.top + 80,
+                right = cropUpright.left + 320,
+                bottom = cropUpright.top + 120
+            )
+            val roiBox = CardBox(
+                left = ((expectedFullUpright.left - cropUpright.left) * scale).toInt(),
+                top = ((expectedFullUpright.top - cropUpright.top) * scale).toInt(),
+                right = ((expectedFullUpright.right - cropUpright.left) * scale).toInt(),
+                bottom = ((expectedFullUpright.bottom - cropUpright.top) * scale).toInt()
+            )
+
+            val mapped = RoiCropper.mapRoiBoxToFullUpright(
+                roiBox = roiBox,
+                crop = crop,
+                rotationDegrees = rotation,
+                fullUprightW = fullUprightW,
+                fullUprightH = fullUprightH
+            )
+            assertEquals("Failed mapping for rotation=$rotation", expectedFullUpright, mapped)
+        }
+    }
+
+    @Test
+    fun roiCropper_upscaleAndStretchCroppedY_producesEvenNv21WithNeutralChroma() {
+        val cropW = 100
+        val cropH = 80
+        val srcY = ByteArray(cropW * cropH) { idx ->
+            (90 + (idx % 81)).toByte()
+        }
+
+        val rawResult = RoiCropper.upscaleAndStretchCroppedY(
+            croppedY = srcY,
+            sensorCropLeft = 20,
+            sensorCropTop = 10,
+            sensorCropWidth = cropW,
+            sensorCropHeight = cropH,
+            upscaleFactor = 1.5f
+        )
+        assertNotNull(rawResult)
+        val result = requireNotNull(rawResult)
+
+        assertEquals(150, result.width)
+        assertEquals(120, result.height)
+        assertEquals(0, result.width % 2)
+        assertEquals(0, result.height % 2)
+
+        val ySize = result.width * result.height
+        assertEquals(ySize + ySize / 2, result.nv21Bytes.size)
+
+        var minOut = 255
+        var maxOut = 0
+        for (i in 0 until ySize) {
+            val v = result.nv21Bytes[i].toInt() and 0xFF
+            if (v < minOut) minOut = v
+            if (v > maxOut) maxOut = v
+        }
+        assertTrue("Expected stretched min < 90, got $minOut", minOut < 90)
+        assertTrue("Expected stretched max > 170, got $maxOut", maxOut > 170)
+
+        for (i in ySize until result.nv21Bytes.size) {
+            assertEquals(0x80.toByte(), result.nv21Bytes[i])
+        }
     }
 }
