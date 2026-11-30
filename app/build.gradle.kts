@@ -1,3 +1,5 @@
+import com.android.build.api.variant.FilterConfiguration
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -29,10 +31,6 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
-
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
     }
 
     androidResources {
@@ -50,16 +48,12 @@ android {
         }
     }
 
-    flavorDimensions += "edition"
-
-    productFlavors {
-        create("full") {
-            dimension = "edition"
-            versionNameSuffix = "-full"
-        }
-        create("lite") {
-            dimension = "edition"
-            versionNameSuffix = "-lite"
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
 
@@ -96,6 +90,25 @@ android {
         }
         jniLibs {
             useLegacyPackaging = false
+            excludes += listOf("**/x86/*.so", "**/x86_64/*.so", "**/mips*/*.so")
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters
+                .find { it.filterType == FilterConfiguration.FilterType.ABI }
+                ?.identifier
+            val baseVersionCode = output.versionCode.orNull ?: 18
+            val abiOffset = when (abi) {
+                null -> 0
+                "armeabi-v7a" -> 1
+                "arm64-v8a" -> 2
+                else -> 0
+            }
+            output.versionCode.set(baseVersionCode * 10 + abiOffset)
         }
     }
 }
@@ -121,8 +134,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
 
-    "fullImplementation"(libs.mlkit.text.recognition)
-    "liteImplementation"(libs.play.services.mlkit.text.recognition)
+    implementation(libs.mlkit.text.recognition)
 
     implementation(libs.okhttp)
 

@@ -5,6 +5,7 @@ import com.abdulaziz.netpass.model.VoucherRecord
 object VoucherHistoryCodec {
 
     const val MAX_HISTORY_ENTRIES = 50
+    private const val MAX_RAW_INPUT_CHARS = 65_536
 
     private val JSON_OBJECT_REGEX = Regex("""\{[^{}]*\}""")
     private val PIN_FIELD_REGEX = Regex(""""pin"\s*:\s*"((?:[^"\\]|\\.)*)"""")
@@ -21,7 +22,8 @@ object VoucherHistoryCodec {
     }
 
     fun decode(raw: String): List<VoucherRecord> {
-        val trimmed = raw.trim()
+        val bounded = if (raw.length > MAX_RAW_INPUT_CHARS) raw.take(MAX_RAW_INPUT_CHARS) else raw
+        val trimmed = bounded.trim()
         if (trimmed.isEmpty() || trimmed == "[]") return emptyList()
 
         return if (trimmed.startsWith("[")) {
@@ -45,7 +47,7 @@ object VoucherHistoryCodec {
 
     private fun decodeLegacy(raw: String): List<VoucherRecord> {
         val delimiter = if (raw.contains(';')) ';' else '\n'
-        return raw.split(delimiter).mapNotNull { entry ->
+        return raw.split(delimiter).asSequence().mapNotNull { entry ->
             val clean = entry.trim()
             if (clean.isEmpty()) return@mapNotNull null
             val sep = when {

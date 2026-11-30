@@ -6,8 +6,14 @@ import com.abdulaziz.netpass.network.GatewayHttpTransport
 import com.abdulaziz.netpass.network.MikrotikGatewayClient
 import com.abdulaziz.netpass.network.NetworkEnvironment
 import kotlinx.coroutines.test.runTest
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -157,6 +163,163 @@ class MikrotikClientTest {
         assertEquals(1, postedPayloads.size)
         // Password sent must be a 32-char MD5 hex string
         assertEquals(32, postedPayloads[0]["password"]?.length)
+    }
+
+    @Test
+    fun login_fallsBackToPinAsPasswordWhenPostReturns302RedirectToLogin() = runTest {
+        val postedPayloads = mutableListOf<Map<String, String>>()
+        var statusCheckCount = 0
+        val transport = object : GatewayHttpTransport {
+            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+                return when {
+                    url.endsWith("/login") -> GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
+                    url.endsWith("/status") -> {
+                        statusCheckCount++
+                        GatewayHttpResponse(200, true, null, "<form action='/logout'>Logout</form>")
+                    }
+                    else -> GatewayHttpResponse(404, false, null, "")
+                }
+            }
+
+            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+                postedPayloads.add(fields)
+                return if (!fields.containsKey("password")) {
+                    GatewayHttpResponse(302, false, "/login", "")
+                } else {
+                    GatewayHttpResponse(200, true, null, "<html><body>OK</body></html>")
+                }
+            }
+
+            override fun probeGenerate204(): Boolean = false
+        }
+
+        val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
+        val result = client.login("12345678", customGateway = "")
+
+        assertTrue(result.success)
+        assertEquals(2, postedPayloads.size)
+        assertFalse(postedPayloads[0].containsKey("password"))
+        assertEquals("12345678", postedPayloads[1]["password"])
+        assertEquals(1, statusCheckCount)
+    }
+
+    @Test
+    fun login_returnsRedirectErrorWhenAllPayloadsReturn302ToLogin() = runTest {
+        val postedPayloads = mutableListOf<Map<String, String>>()
+        var statusCheckCount = 0
+        val transport = object : GatewayHttpTransport {
+            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+                return when {
+                    url.endsWith("/login") -> GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
+                    url.endsWith("/status") -> {
+                        statusCheckCount++
+                        GatewayHttpResponse(302, false, "/login", "")
+                    }
+                    else -> GatewayHttpResponse(404, false, null, "")
+                }
+            }
+
+            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+                postedPayloads.add(fields)
+                return GatewayHttpResponse(302, false, "http://10.0.0.1/login?dst=http://10.0.0.1/status", "")
+            }
+
+            override fun probeGenerate204(): Boolean = false
+        }
+
+        val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
+        val result = client.login("12345678", customGateway = "")
+
+        assertFalse(result.success)
+        assertEquals("ERR_REDIRECT_LOGIN", result.message)
+        assertEquals(2, postedPayloads.size)
+        assertEquals(0, statusCheckCount)
+    }
+
+    @Test
+    fun login_continuesToStatusCheckWhenPostReturns302ToAlogin() = runTest {
+        val postedPayloads = mutableListOf<Map<String, String>>()
+        var statusCheckCount = 0
+        val transport = object : GatewayHttpTransport {
+            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+                return when {
+                    url.endsWith("/login") -> GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
+                    url.endsWith("/status") -> {
+                        statusCheckCount++
+                        GatewayHttpResponse(200, true, null, "<form action='/logout'>Logout</form>")
+                    }
+                    else -> GatewayHttpResponse(404, false, null, "")
+                }
+            }
+
+            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+                postedPayloads.add(fields)
+                return GatewayHttpResponse(302, false, "/alogin?dst=http://10.0.0.1/status", "")
+            }
+
+            override fun probeGenerate204(): Boolean = false
+        }
+
+        val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
+        val result = client.login("12345678", customGateway = "")
+
+        assertTrue(result.success)
+        assertEquals(1, postedPayloads.size)
+        assertEquals(1, statusCheckCount)
+    }
+
+    @Test
+    fun resolveSafeSameHostRedirect_allowsSameHostPortAndBlocksOffHostTargets() {
+        assertEquals(
+            "http://10.0.0.1/status",
+            MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1/login", "/status")
+        )
+        assertEquals(
+            "http://10.0.0.1:8080/alogin",
+            MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1:8080/login", "http://10.0.0.1:8080/alogin")
+        )
+        assertNull(MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1/login", "http://evil.com/steal"))
+        assertNull(MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1/login", "//evil.com/steal"))
+        assertNull(MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1/login", "https://10.0.0.1/status"))
+        assertNull(MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1/login", "http://10.0.0.1:8080/status"))
+        assertNull(MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1/login", "javascript:alert(1)"))
+        assertNull(MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1/login", "http://10.0.0.1@evil.com/login"))
+        assertNull(MikrotikGatewayClient.resolveSafeSameHostRedirect("http://10.0.0.1/login", "http://user:pass@10.0.0.1/status"))
+    }
+
+    @Test
+    fun buildSafeRedirectRequest_downgrades301To303ToGetAndBlocksExternal307To308() {
+        val postReq = Request.Builder()
+            .url("http://10.0.0.1/login")
+            .post(FormBody.Builder().add("username", "12345678").build())
+            .build()
+
+        val getFrom302 = MikrotikGatewayClient.buildSafeRedirectRequest(postReq, 302, "/status")
+        assertNotNull(getFrom302)
+        assertEquals("GET", getFrom302?.method)
+        assertNull(getFrom302?.body)
+        assertEquals("http://10.0.0.1/status", getFrom302?.url?.toString())
+
+        assertNull(MikrotikGatewayClient.buildSafeRedirectRequest(postReq, 307, "http://evil.com/capture"))
+        assertNull(MikrotikGatewayClient.buildSafeRedirectRequest(postReq, 308, "//evil.com/capture"))
+
+        val sameHost307 = MikrotikGatewayClient.buildSafeRedirectRequest(postReq, 307, "/login2")
+        assertNotNull(sameHost307)
+        assertEquals("POST", sameHost307?.method)
+        assertEquals("http://10.0.0.1/login2", sameHost307?.url?.toString())
+
+        assertNull(MikrotikGatewayClient.buildSafeRedirectRequest(postReq, 200, "/status"))
+    }
+
+    @Test
+    fun readBoundedBodyBytes_capsOversizedResponsesAtMaxResponseBytes() {
+        val oversized = ByteArray(MikrotikGatewayClient.MAX_RESPONSE_BYTES + 10_000) { 'A'.code.toByte() }
+        val body = oversized.toResponseBody("text/html".toMediaType())
+
+        val readBytes = MikrotikGatewayClient.readBoundedBodyBytes(body)
+
+        assertEquals(MikrotikGatewayClient.MAX_RESPONSE_BYTES, readBytes.size)
+        assertEquals(0, MikrotikGatewayClient.readBoundedBodyBytes(null).size)
     }
 
     private class FakeNetworkEnvironment(

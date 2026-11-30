@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.RouteInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.util.Log
 import com.abdulaziz.netpass.R
 import com.abdulaziz.netpass.domain.AndroidStringResolver
@@ -17,8 +19,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.Locale
@@ -140,6 +147,11 @@ class MikrotikGatewayClient private constructor(
                         continue
                     }
 
+                    if (isPostLoginRedirectFailure(postResponse)) {
+                        lastDetectedError = strings.get(R.string.mikrotik_err_redirect_login)
+                        continue
+                    }
+
                     delay(300)
                     val verifyResult = checkActualLoginStatus(transport, targetHost)
                     if (verifyResult.success) {
@@ -241,6 +253,27 @@ class MikrotikGatewayClient private constructor(
         }
     }
 
+    private fun isPostLoginRedirectFailure(response: GatewayHttpResponse): Boolean {
+        if (response.code !in 301..303) return false
+        val location = response.locationHeader ?: return false
+        // /alogin is MikroTik's post-login success page and contains the substring "login".
+        if (isAloginRedirectTarget(location)) return false
+        return MikrotikErrorParser.isLoginRedirect(response.code, location)
+    }
+
+    private fun isAloginRedirectTarget(location: String): Boolean {
+        val path = location
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim()
+            .trimEnd('/')
+            .lowercase(Locale.ROOT)
+        return path == "alogin" ||
+            path == "alogin.html" ||
+            path.endsWith("/alogin") ||
+            path.endsWith("/alogin.html")
+    }
+
     private class AndroidNetworkEnvironment(
         context: Context,
         private val baseClient: OkHttpClient,
@@ -267,8 +300,12 @@ class MikrotikGatewayClient private constructor(
                 val wifiNetwork = findWifiNetwork(cm) ?: cm?.activeNetwork
                 if (wifiNetwork != null) {
                     val linkProps = cm?.getLinkProperties(wifiNetwork)
-                    val defaultRoute = linkProps?.routes?.firstOrNull { it.isDefaultRoute && it.hasGateway() }
-                        ?: linkProps?.routes?.firstOrNull { it.hasGateway() }
+                    val routes = linkProps?.routes
+                    val defaultRoute =
+                        routes?.firstOrNull { it.isDefaultRoute && it.hasUsableGateway() && it.gateway is Inet4Address }
+                            ?: routes?.firstOrNull { it.hasUsableGateway() && it.gateway is Inet4Address }
+                            ?: routes?.firstOrNull { it.isDefaultRoute && it.hasUsableGateway() }
+                            ?: routes?.firstOrNull { it.hasUsableGateway() }
                     val gatewayAddress = defaultRoute?.gateway?.hostAddress
                     if (!gatewayAddress.isNullOrEmpty()) {
                         return gatewayAddress
@@ -307,30 +344,43 @@ class MikrotikGatewayClient private constructor(
 
             val wifiDns = object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
-                    return try {
+                    val addresses = try {
                         wifiNetwork.getAllByName(hostname).toList()
                     } catch (e: Exception) {
-                        try {
-                            InetAddress.getAllByName(hostname).toList()
-                        } catch (_: Exception) {
-                            throw UnknownHostException("Unable to resolve host: $hostname").apply {
-                                initCause(e)
-                            }
+                        throw UnknownHostException("Unable to resolve host: $hostname").apply {
+                            initCause(e)
                         }
                     }
+                    if (addresses.isEmpty()) {
+                        throw UnknownHostException("Unable to resolve host: $hostname")
+                    }
+                    return addresses
                 }
             }
 
             val scopedClient = baseClient.newBuilder()
                 .socketFactory(wifiNetwork.socketFactory)
                 .dns(wifiDns)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
             val scopedNoRedirectClient = baseNoRedirectClient.newBuilder()
                 .socketFactory(wifiNetwork.socketFactory)
                 .dns(wifiDns)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
 
             return OkHttpGatewayTransport(scopedClient, scopedNoRedirectClient)
+        }
+
+        private fun RouteInfo.hasUsableGateway(): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                hasGateway()
+            } else {
+                val gw = gateway
+                gw != null && !gw.isAnyLocalAddress
+            }
         }
 
         private fun findWifiNetwork(cm: ConnectivityManager?): Network? {
@@ -353,16 +403,7 @@ class MikrotikGatewayClient private constructor(
         override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
             val req = Request.Builder().url(url).get().build()
             val targetClient = if (followRedirects) client else noRedirectClient
-            return targetClient.newCall(req).execute().use { res ->
-                val bytes = res.body?.bytes() ?: ByteArray(0)
-                val body = MikrotikErrorParser.decodeResponseBody(bytes, res.body?.contentType()?.charset())
-                GatewayHttpResponse(
-                    code = res.code,
-                    isSuccessful = res.isSuccessful,
-                    locationHeader = res.header("Location"),
-                    body = body
-                )
-            }
+            return executeWithSafeRedirects(targetClient, req, followRedirects)
         }
 
         override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
@@ -371,15 +412,50 @@ class MikrotikGatewayClient private constructor(
                 formBuilder.add(k, v)
             }
             val req = Request.Builder().url(url).post(formBuilder.build()).build()
-            return client.newCall(req).execute().use { res ->
-                val bytes = res.body?.bytes() ?: ByteArray(0)
-                val body = MikrotikErrorParser.decodeResponseBody(bytes, res.body?.contentType()?.charset())
-                GatewayHttpResponse(
-                    code = res.code,
-                    isSuccessful = res.isSuccessful,
-                    locationHeader = res.header("Location"),
-                    body = body
-                )
+            return executeWithSafeRedirects(client, req, followRedirects = true)
+        }
+
+        private fun executeWithSafeRedirects(
+            httpClient: OkHttpClient,
+            initialRequest: Request,
+            followRedirects: Boolean
+        ): GatewayHttpResponse {
+            var currentRequest = initialRequest
+            var redirectsFollowed = 0
+
+            while (true) {
+                var nextRedirect: Request? = null
+                val response = httpClient.newCall(currentRequest).execute().use { res ->
+                    val location = res.header("Location")
+                    val candidate = if (followRedirects && redirectsFollowed < MAX_REDIRECTS) {
+                        buildSafeRedirectRequest(currentRequest, res.code, location)
+                    } else {
+                        null
+                    }
+                    if (candidate != null) {
+                        nextRedirect = candidate
+                        null
+                    } else {
+                        val charset = res.body?.contentType()?.charset()
+                        val bytes = readBoundedBodyBytes(res.body)
+                        val body = MikrotikErrorParser.decodeResponseBody(bytes, charset)
+                        GatewayHttpResponse(
+                            code = res.code,
+                            isSuccessful = res.isSuccessful,
+                            locationHeader = location,
+                            body = body
+                        )
+                    }
+                }
+                val redirect = nextRedirect
+                if (redirect != null) {
+                    redirectsFollowed++
+                    currentRequest = redirect
+                    continue
+                }
+                if (response != null) {
+                    return response
+                }
             }
         }
 
@@ -399,12 +475,81 @@ class MikrotikGatewayClient private constructor(
 
     companion object {
         private const val TAG = "MikrotikClient"
+        internal const val MAX_RESPONSE_BYTES = 262_144
+        internal const val MAX_REDIRECTS = 3
+        private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+
+        internal fun resolveSafeSameHostRedirect(
+            requestUrl: String,
+            locationHeader: String?
+        ): String? {
+            val base = requestUrl.toHttpUrlOrNull() ?: return null
+            return resolveSafeSameHostRedirect(base, locationHeader)?.toString()
+        }
+
+        internal fun resolveSafeSameHostRedirect(
+            requestUrl: HttpUrl,
+            locationHeader: String?
+        ): HttpUrl? {
+            val location = locationHeader?.trim()
+            if (location.isNullOrEmpty()) return null
+            val resolved = requestUrl.resolve(location) ?: return null
+            if (resolved.scheme != "http" && resolved.scheme != "https") return null
+            if (!resolved.host.equals(requestUrl.host, ignoreCase = true)) return null
+            if (resolved.port != requestUrl.port) return null
+            if (resolved.username.isNotEmpty() || resolved.password.isNotEmpty()) return null
+            return resolved
+        }
+
+        internal fun buildSafeRedirectRequest(
+            currentRequest: Request,
+            statusCode: Int,
+            locationHeader: String?
+        ): Request? {
+            if (statusCode !in REDIRECT_STATUS_CODES) return null
+            val targetUrl = resolveSafeSameHostRedirect(currentRequest.url, locationHeader) ?: return null
+            return when (statusCode) {
+                301, 302, 303 -> {
+                    currentRequest.newBuilder()
+                        .url(targetUrl)
+                        .get()
+                        .removeHeader("Content-Length")
+                        .removeHeader("Content-Type")
+                        .removeHeader("Transfer-Encoding")
+                        .build()
+                }
+                307, 308 -> {
+                    currentRequest.newBuilder()
+                        .url(targetUrl)
+                        .build()
+                }
+                else -> null
+            }
+        }
+
+        internal fun readBoundedBodyBytes(body: ResponseBody?): ByteArray {
+            if (body == null) return ByteArray(0)
+            val buffer = ByteArray(8192)
+            val out = ByteArrayOutputStream()
+            var totalRead = 0
+            body.source().inputStream().use { input ->
+                while (totalRead < MAX_RESPONSE_BYTES) {
+                    val toRead = minOf(buffer.size, MAX_RESPONSE_BYTES - totalRead)
+                    val bytesRead = input.read(buffer, 0, toRead)
+                    if (bytesRead == -1) break
+                    out.write(buffer, 0, bytesRead)
+                    totalRead += bytesRead
+                }
+            }
+            return out.toByteArray()
+        }
 
         val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(2500, TimeUnit.MILLISECONDS)
                 .readTimeout(2500, TimeUnit.MILLISECONDS)
-                .followRedirects(true)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
         }
 

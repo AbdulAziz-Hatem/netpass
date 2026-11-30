@@ -6,16 +6,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -24,16 +19,10 @@ import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import com.abdulaziz.netpass.camera.RadarLevel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.sin
 
 class FeedbackManager(
     context: Context,
@@ -41,6 +30,10 @@ class FeedbackManager(
 ) : TextToSpeech.OnInitListener, FeedbackController {
 
     private val appContext = context.applicationContext
+    private val tonePlayer = PcmTonePlayer()
+    private val hapticHelper = HapticHelper(appContext)
+
+    @Volatile
     private var tts: TextToSpeech? = null
 
     @Volatile
@@ -49,22 +42,20 @@ class FeedbackManager(
     @Volatile
     private var isTtsReady = false
 
-    @Volatile
-    private var isReleased = false
+    private val released = AtomicBoolean(false)
+    private val isReleased: Boolean
+        get() = released.get()
 
-    @Volatile
+    private var ttsGeneration = 0L
     private var directionalLockoutUntilMs = 0L
-
     private var pendingSpeechRunnable: Runnable? = null
     private var pendingDirectionalRunnable: Runnable? = null
     private var pendingInitialSpeak: Triple<String, String, SpeechPriority>? = null
+
+    @Volatile
     private var accessibilityViewRef: WeakReference<View>? = null
     private val utteranceCounter = AtomicInteger(0)
 
-    // Serialize all AudioTrack operations onto a single worker to prevent stop/reload/play races.
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val audioDispatcher = Dispatchers.Default.limitedParallelism(1)
-    private val audioScope = CoroutineScope(audioDispatcher + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val accessibilityManager =
@@ -96,129 +87,21 @@ class FeedbackManager(
                 am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_SPOKEN).isNotEmpty()
         }
 
-    private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-        vm?.defaultVibrator
-    } else {
-        @Suppress("DEPRECATION")
-        appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-    }
-
-    private val sampleRate = 44100
-    private val radarIdleBuffer: ShortArray by lazy { generateSineBuffer(620.0, 22, 0.18f) }
-    private val radarFarBuffer: ShortArray by lazy { generateSineBuffer(840.0, 22, 0.24f) }
-    private val radarNearBuffer: ShortArray by lazy { generateSineBuffer(1080.0, 20, 0.28f) }
-    private val holdStillBuffer: ShortArray by lazy { generateHoldStillBuffer() }
-    private val captureShutterBuffer: ShortArray by lazy { generateCaptureShutterBuffer() }
-    private val errorBuffer: ShortArray by lazy { generateErrorBuffer() }
-    private val successBuffer: ShortArray by lazy { generateSuccessChordBuffer() }
-
-    private var radarIdleTrack: AudioTrack? = null
-    private var radarFarTrack: AudioTrack? = null
-    private var radarNearTrack: AudioTrack? = null
-    private var holdStillTrack: AudioTrack? = null
-    private var captureShutterTrack: AudioTrack? = null
-    private var successTrack: AudioTrack? = null
-    private var errorTrack: AudioTrack? = null
-
-    init {
-        initAudioTracks()
-    }
-
-    private fun sonificationUsage(): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY
+    private inline fun runOnMainThread(crossinline action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
         } else {
-            AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
+            mainHandler.post { action() }
         }
     }
 
-    private fun createStaticTrack(buffer: ShortArray): AudioTrack? {
-        return try {
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(sonificationUsage())
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(buffer.size * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-
-            track.write(buffer, 0, buffer.size)
-            track
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed creating static AudioTrack", e)
-            null
-        }
-    }
-
-    private fun initAudioTracks() {
-        audioScope.launch {
-            if (isReleased) return@launch
-            radarIdleTrack = createStaticTrack(radarIdleBuffer)
-            radarFarTrack = createStaticTrack(radarFarBuffer)
-            radarNearTrack = createStaticTrack(radarNearBuffer)
-            holdStillTrack = createStaticTrack(holdStillBuffer)
-            captureShutterTrack = createStaticTrack(captureShutterBuffer)
-            successTrack = createStaticTrack(successBuffer)
-            errorTrack = createStaticTrack(errorBuffer)
-        }
-    }
-
-    private fun getOrRecreateTrack(buffer: ShortArray, currentTrack: AudioTrack?): AudioTrack? {
-        if (currentTrack != null && currentTrack.state == AudioTrack.STATE_INITIALIZED) {
-            return currentTrack
-        }
-        releaseTrackSafely(currentTrack)
-        return createStaticTrack(buffer)
-    }
-
-    private fun playPreloadedTrack(
-        buffer: ShortArray,
-        trackProvider: () -> AudioTrack?,
-        trackUpdater: (AudioTrack?) -> Unit
-    ) {
-        if (isReleased) return
-        audioScope.launch {
-            if (isReleased) return@launch
-            try {
-                val track = getOrRecreateTrack(buffer, trackProvider())
-                trackUpdater(track)
-                if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
-                    try {
-                        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                            track.stop()
-                        }
-                        track.reloadStaticData()
-                        track.play()
-                    } catch (e: IllegalStateException) {
-                        Log.w(TAG, "AudioTrack reload failed, recreating static track", e)
-                        releaseTrackSafely(track)
-                        val freshTrack = createStaticTrack(buffer)
-                        trackUpdater(freshTrack)
-                        freshTrack?.play()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "AudioTrack playback failed", e)
-            }
-        }
-    }
-
+    // Must only be called on the main thread.
     private fun initTts(pkg: String) {
         shutdownTts()
         enginePackage = pkg
         if (isReleased) return
 
+        val expectedGeneration = ttsGeneration
         val listener = object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) = abandonDuckFocus()
@@ -228,44 +111,80 @@ class FeedbackManager(
             override fun onStop(utteranceId: String?, interrupted: Boolean) = abandonDuckFocus()
         }
 
+        val initListener = TextToSpeech.OnInitListener { status ->
+            runOnMainThread {
+                handleTtsInit(status, expectedGeneration)
+            }
+        }
+
         val instance = if (pkg.isNotEmpty()) {
-            TextToSpeech(appContext, this, pkg)
+            TextToSpeech(appContext, initListener, pkg)
         } else {
-            TextToSpeech(appContext, this)
+            TextToSpeech(appContext, initListener)
         }
         instance.setOnUtteranceProgressListener(listener)
         tts = instance
     }
 
+    // Must only be called on the main thread.
     private fun shutdownTts() {
+        ttsGeneration++
         isTtsReady = false
         pendingInitialSpeak = null
         abandonDuckFocus()
+        val current = tts
+        tts = null
         try {
-            tts?.stop()
-            tts?.shutdown()
+            current?.stop()
+            current?.shutdown()
         } catch (e: Exception) {
             Log.w(TAG, "Error resetting TTS instance", e)
-        } finally {
-            tts = null
+        }
+    }
+
+    // Must only be called on the main thread.
+    private fun handleTtsInit(status: Int, expectedGeneration: Long) {
+        if (isReleased || !isTtsEnabled || expectedGeneration != ttsGeneration) return
+        val engine = tts ?: return
+        if (status == TextToSpeech.SUCCESS) {
+            val defaultLocale = Locale.getDefault()
+            val targetLocale = when (defaultLocale.language) {
+                "ar", "en" -> defaultLocale
+                else -> Locale.forLanguageTag("ar")
+            }
+            engine.language = targetLocale
+            isTtsReady = true
+            pendingInitialSpeak?.let { (text, voiceName, priority) ->
+                pendingInitialSpeak = null
+                dispatchSpeechInternal(text, useAppTts = true, voiceName = voiceName, priority = priority)
+            }
+        } else {
+            isTtsReady = false
+            pendingInitialSpeak = null
         }
     }
 
     override fun setTtsEnabled(enabled: Boolean) {
         if (isReleased) return
-        isTtsEnabled = enabled
-        if (enabled && tts == null) {
-            initTts(enginePackage)
-        } else if (!enabled && tts != null) {
-            shutdownTts()
+        runOnMainThread {
+            if (isReleased) return@runOnMainThread
+            isTtsEnabled = enabled
+            if (enabled && tts == null) {
+                initTts(enginePackage)
+            } else if (!enabled && tts != null) {
+                shutdownTts()
+            }
         }
     }
 
     override fun setEngine(pkg: String) {
-        if (isReleased || pkg == enginePackage) return
-        enginePackage = pkg
-        if (isTtsEnabled) {
-            initTts(pkg)
+        if (isReleased) return
+        runOnMainThread {
+            if (isReleased || pkg == enginePackage) return@runOnMainThread
+            enginePackage = pkg
+            if (isTtsEnabled) {
+                initTts(pkg)
+            }
         }
     }
 
@@ -300,7 +219,11 @@ class FeedbackManager(
         }
 
         val fromTts = try {
-            tts?.engines?.map { TtsEngineItem(it.name, it.label) } ?: emptyList()
+            tts?.engines?.mapNotNull { engine ->
+                val pkg = engine.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val label = engine.label?.takeIf { it.isNotBlank() } ?: pkg
+                TtsEngineItem(pkg, label)
+            } ?: emptyList()
         } catch (e: Exception) {
             Log.w(TAG, "Failed querying installed TTS engines", e)
             emptyList()
@@ -312,23 +235,8 @@ class FeedbackManager(
     }
 
     override fun onInit(status: Int) {
-        if (isReleased) return
-        if (status == TextToSpeech.SUCCESS) {
-            val defaultLocale = Locale.getDefault()
-            val targetLocale = when (defaultLocale.language) {
-                "ar", "en" -> defaultLocale
-                else -> Locale.forLanguageTag("ar")
-            }
-            tts?.language = targetLocale
-            isTtsReady = true
-            pendingInitialSpeak?.let { (text, voiceName, priority) ->
-                pendingInitialSpeak = null
-                mainHandler.post {
-                    if (!isReleased && isTtsEnabled) {
-                        dispatchSpeechInternal(text, useAppTts = true, voiceName = voiceName, priority = priority)
-                    }
-                }
-            }
+        runOnMainThread {
+            handleTtsInit(status, ttsGeneration)
         }
     }
 
@@ -341,48 +249,50 @@ class FeedbackManager(
     ) {
         if (isReleased || text.isBlank()) return
 
-        val now = SystemClock.elapsedRealtime()
-        when (priority) {
-            SpeechPriority.DIRECTIONAL_REPLACE -> {
-                if (now < directionalLockoutUntilMs) return
+        runOnMainThread {
+            if (isReleased) return@runOnMainThread
+            val now = SystemClock.elapsedRealtime()
+            when (priority) {
+                SpeechPriority.DIRECTIONAL_REPLACE -> {
+                    if (now < directionalLockoutUntilMs) return@runOnMainThread
+                }
+
+                SpeechPriority.LOCK_INTERRUPT -> {
+                    pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
+                    pendingDirectionalRunnable = null
+                    directionalLockoutUntilMs = now + 1100L
+                }
+
+                SpeechPriority.CRITICAL_FLUSH -> {
+                    pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
+                    pendingDirectionalRunnable = null
+                    pendingSpeechRunnable?.let { mainHandler.removeCallbacks(it) }
+                    pendingSpeechRunnable = null
+                    directionalLockoutUntilMs = now + 2200L
+                }
             }
 
-            SpeechPriority.LOCK_INTERRUPT -> {
-                pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
-                pendingDirectionalRunnable = null
-                directionalLockoutUntilMs = now + 1100L
+            val runnable = Runnable {
+                dispatchSpeechInternal(text, useAppTts = enabled, voiceName = voiceName, priority = priority)
             }
 
-            SpeechPriority.CRITICAL_FLUSH -> {
+            if (priority == SpeechPriority.DIRECTIONAL_REPLACE) {
                 pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
-                pendingDirectionalRunnable = null
+                pendingDirectionalRunnable = runnable
+            } else {
                 pendingSpeechRunnable?.let { mainHandler.removeCallbacks(it) }
-                pendingSpeechRunnable = null
-                directionalLockoutUntilMs = now + 2200L
+                pendingSpeechRunnable = runnable
             }
-        }
 
-        val runnable = Runnable {
-            dispatchSpeechInternal(text, useAppTts = enabled, voiceName = voiceName, priority = priority)
-        }
-
-        if (priority == SpeechPriority.DIRECTIONAL_REPLACE) {
-            pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
-            pendingDirectionalRunnable = runnable
-        } else {
-            pendingSpeechRunnable?.let { mainHandler.removeCallbacks(it) }
-            pendingSpeechRunnable = runnable
-        }
-
-        if (delayMs > 0L) {
-            mainHandler.postDelayed(runnable, delayMs)
-        } else if (Looper.myLooper() == Looper.getMainLooper()) {
-            runnable.run()
-        } else {
-            mainHandler.post(runnable)
+            if (delayMs > 0L) {
+                mainHandler.postDelayed(runnable, delayMs)
+            } else {
+                runnable.run()
+            }
         }
     }
 
+    // Must only be called on the main thread.
     private fun dispatchSpeechInternal(
         text: String,
         useAppTts: Boolean,
@@ -459,8 +369,10 @@ class FeedbackManager(
 
     override fun showToast(message: String) {
         if (isReleased || message.isBlank()) return
-        mainHandler.post {
-            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+        runOnMainThread {
+            if (!isReleased) {
+                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -476,144 +388,33 @@ class FeedbackManager(
         }
     }
 
-    private fun generateSineBuffer(freqHz: Double, durationMs: Int, volume: Float): ShortArray {
-        val numSamples = (sampleRate * (durationMs / 1000.0)).toInt().coerceAtLeast(1)
-        val buffer = ShortArray(numSamples)
-        val fadeIn = minOf(150, numSamples / 3).coerceAtLeast(1)
-        val fadeOut = minOf(300, numSamples / 3).coerceAtLeast(1)
-        for (i in 0 until numSamples) {
-            val angle = 2.0 * Math.PI * i / (sampleRate / freqHz)
-            val fadeFactor = when {
-                i < fadeIn -> i / fadeIn.toDouble()
-                i > numSamples - fadeOut -> (numSamples - i) / fadeOut.toDouble()
-                else -> 1.0
-            }
-            buffer[i] = (sin(angle) * 32767 * volume * fadeFactor).toInt().toShort()
-        }
-        return buffer
-    }
+    override fun playSuccessChord() = tonePlayer.playSuccessChord()
 
-    private fun concatenateToneParts(vararg parts: ShortArray): ShortArray {
-        val total = parts.sumOf { it.size }
-        val result = ShortArray(total)
-        var offset = 0
-        for (part in parts) {
-            System.arraycopy(part, 0, result, offset, part.size)
-            offset += part.size
-        }
-        return result
-    }
+    override fun playErrorTone() = tonePlayer.playErrorTone()
 
-    private fun generateHoldStillBuffer(): ShortArray {
-        val note1 = generateSineBuffer(740.0, 45, 0.42f)
-        val gap = ShortArray((sampleRate * 0.015).toInt())
-        val note2 = generateSineBuffer(1046.5, 75, 0.48f)
-        return concatenateToneParts(note1, gap, note2)
-    }
+    override fun playRadarTick(level: RadarLevel) = tonePlayer.playRadarTick(level)
 
-    private fun generateCaptureShutterBuffer(): ShortArray {
-        val click1 = generateSineBuffer(1200.0, 22, 0.45f)
-        val gap = ShortArray((sampleRate * 0.015).toInt())
-        val click2 = generateSineBuffer(1568.0, 45, 0.50f)
-        return concatenateToneParts(click1, gap, click2)
-    }
+    override fun playHoldStillCue() = tonePlayer.playHoldStillCue()
 
-    private fun generateSuccessChordBuffer(): ShortArray {
-        val c5 = generateSineBuffer(523.25, 90, 0.6f)
-        val e5 = generateSineBuffer(659.25, 90, 0.65f)
-        val g5 = generateSineBuffer(783.99, 180, 0.7f)
-        val gap = ShortArray((sampleRate * 0.05).toInt())
-        return concatenateToneParts(c5, gap, e5, gap, g5)
-    }
+    override fun playCaptureShutter() = tonePlayer.playCaptureShutter()
 
-    private fun generateErrorBuffer(): ShortArray {
-        val high = generateSineBuffer(280.0, 110, 0.75f)
-        val gap = ShortArray((sampleRate * 0.04).toInt())
-        val low = generateSineBuffer(130.0, 190, 0.8f)
-        return concatenateToneParts(high, gap, low)
-    }
+    override fun vibrateSuccess() = hapticHelper.vibrateSuccess()
 
-    override fun playSuccessChord() {
-        playPreloadedTrack(successBuffer, { successTrack }, { successTrack = it })
-    }
+    override fun vibrateError() = hapticHelper.vibrateError()
 
-    override fun playErrorTone() {
-        playPreloadedTrack(errorBuffer, { errorTrack }, { errorTrack = it })
-    }
+    override fun vibrateHoldStill() = hapticHelper.vibrateHoldStill()
 
-    override fun playRadarTick(level: RadarLevel) {
-        when (level) {
-            RadarLevel.IDLE ->
-                playPreloadedTrack(radarIdleBuffer, { radarIdleTrack }, { radarIdleTrack = it })
-            RadarLevel.TRACKING_FAR ->
-                playPreloadedTrack(radarFarBuffer, { radarFarTrack }, { radarFarTrack = it })
-            RadarLevel.TRACKING_NEAR ->
-                playPreloadedTrack(radarNearBuffer, { radarNearTrack }, { radarNearTrack = it })
-            RadarLevel.LOCKING -> Unit
-        }
-    }
-
-    override fun playHoldStillCue() {
-        playPreloadedTrack(holdStillBuffer, { holdStillTrack }, { holdStillTrack = it })
-    }
-
-    override fun playCaptureShutter() {
-        playPreloadedTrack(captureShutterBuffer, { captureShutterTrack }, { captureShutterTrack = it })
-    }
-
-    override fun vibrateSuccess() {
-        vibrateWaveform(longArrayOf(0, 90, 60, 160))
-    }
-
-    override fun vibrateError() {
-        vibrateWaveform(longArrayOf(0, 220, 80, 220, 80, 220))
-    }
-
-    override fun vibrateHoldStill() {
-        vibrateWaveform(longArrayOf(0, 35, 45, 45))
-    }
-
-    override fun vibrateFound() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(70)
-        }
-    }
-
-    private fun vibrateWaveform(timings: LongArray) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createWaveform(timings, -1))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(timings, -1)
-        }
-    }
-
-    private fun releaseTrackSafely(track: AudioTrack?) {
-        try {
-            track?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed releasing AudioTrack", e)
-        }
-    }
+    override fun vibrateFound() = hapticHelper.vibrateFound()
 
     override fun release() {
-        if (isReleased) return
-        isReleased = true
-        mainHandler.removeCallbacksAndMessages(null)
+        if (!released.compareAndSet(false, true)) return
         accessibilityViewRef = null
-        shutdownTts()
-        audioScope.launch {
-            releaseTrackSafely(radarIdleTrack); radarIdleTrack = null
-            releaseTrackSafely(radarFarTrack); radarFarTrack = null
-            releaseTrackSafely(radarNearTrack); radarNearTrack = null
-            releaseTrackSafely(holdStillTrack); holdStillTrack = null
-            releaseTrackSafely(captureShutterTrack); captureShutterTrack = null
-            releaseTrackSafely(successTrack); successTrack = null
-            releaseTrackSafely(errorTrack); errorTrack = null
-            audioScope.cancel()
+        tonePlayer.release()
+        runOnMainThread {
+            mainHandler.removeCallbacksAndMessages(null)
+            pendingDirectionalRunnable = null
+            pendingSpeechRunnable = null
+            shutdownTts()
         }
     }
 

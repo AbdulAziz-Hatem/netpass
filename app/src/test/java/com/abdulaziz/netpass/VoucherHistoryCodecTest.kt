@@ -45,4 +45,18 @@ class VoucherHistoryCodecTest {
         assertEquals(emptyList<VoucherRecord>(), VoucherHistoryCodec.decode(""))
         assertEquals(emptyList<VoucherRecord>(), VoucherHistoryCodec.decode("[]"))
     }
+
+    @Test
+    fun decode_handlesOversizedInputSafelyAndCapsAtMaxHistoryEntries() {
+        val oversizedRecords = (1..2000).map { VoucherRecord("100000$it", 1700000000000L + it) }
+        val oversizedJson = VoucherHistoryCodec.encode(oversizedRecords, maxEntries = oversizedRecords.size)
+        assertTrue(oversizedJson.length > 65_536)
+
+        val decoded = VoucherHistoryCodec.decode(oversizedJson)
+        assertEquals(VoucherHistoryCodec.MAX_HISTORY_ENTRIES, decoded.size)
+        assertEquals("1000001", decoded.first().pin)
+
+        val corruptedOversized = "[{\"pin\":\"" + "a".repeat(80_000)
+        assertEquals(emptyList<VoucherRecord>(), VoucherHistoryCodec.decode(corruptedOversized))
+    }
 }

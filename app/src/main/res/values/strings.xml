@@ -131,9 +131,10 @@
     <string name="about_privacy_bullet_1">• Direct local connection: network traffic is confined strictly between your device and the local MikroTik gateway.</string>
     <string name="about_privacy_bullet_2">• Zero telemetry: completely free of analytics, crash telemetry SDKs, or advertisements.</string>
     <string name="about_privacy_bullet_3">• 100% on-device OCR: camera frames are processed in-memory and never stored or transmitted.</string>
-    <string name="about_editions_title">Available Editions:</string>
-    <string name="about_edition_full">• Full Edition (~21MB): fully offline with bundled ML Kit engine, requiring no Google Play Services.</string>
-    <string name="about_edition_lite">• Lite Edition (~2.7MB): lightweight package fetching the OCR model dynamically via Google Play Services.</string>
+    <string name="about_editions_title">Offline Builds (ABI Splits):</string>
+    <string name="about_edition_arm64">• arm64-v8a: 64-bit ARM split APK; bundled offline ML Kit OCR, zero Google Play Services.</string>
+    <string name="about_edition_armeabi">• armeabi-v7a: 32-bit ARM split APK; bundled offline ML Kit OCR for 32-bit ARM devices.</string>
+    <string name="about_edition_universal">• universal (~21MB): combined arm64-v8a + armeabi-v7a offline APK without x86 libraries.</string>
     <string name="about_developer_line">Developer: AbdulAziz Hatem</string>
     <string name="about_license_line">License: GNU General Public License v3.0 (GPLv3) - 100% Free &amp; Open Source.</string>
     <string name="btn_visit_github">Visit Project Repository on GitHub</string>

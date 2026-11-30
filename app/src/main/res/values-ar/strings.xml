@@ -131,9 +131,10 @@
     <string name="about_privacy_bullet_1">• اتصال محلي مباشر: الاتصال محصور بين هاتفك وبوابة راوتر MikroTik المحلي دون أي وسيط خارجي.</string>
     <string name="about_privacy_bullet_2">• صفرية التتبع: خلو تام من أي أدوات تحليلية أو أكواد تتبع أو إعلانات.</string>
     <string name="about_privacy_bullet_3">• معالجة على الجهاز 100%: تُعالج الكاميرا الرموز محلياً ولا تُحفظ أو تُنقل أي صورة نهائياً.</string>
-    <string name="about_editions_title">حزم التطبيق المتاحة:</string>
-    <string name="about_edition_full">• الحزمة الكاملة (Full - 21MB): مدمج بها محرك الذكاء الاصطناعي لتعمل أوفلاين دون الحاجة لخدمات Google Play.</string>
-    <string name="about_edition_lite">• الحزمة الخفيفة (Lite - 2.7MB): حجم ضئيل لتوفير استهلاك البيانات، وتستدعي النموذج ديناميكياً.</string>
+    <string name="about_editions_title">حزم البناء الأوفلاين (ABI Splits):</string>
+    <string name="about_edition_arm64">• معمارية arm64-v8a: حزمة 64-bit مستقلة، تضم محرك ML Kit أوفلاين دون خدمات Google Play.</string>
+    <string name="about_edition_armeabi">• معمارية armeabi-v7a: حزمة 32-bit مستقلة للأجهزة الأقدم، تعمل أوفلاين دون خدمات Google Play.</string>
+    <string name="about_edition_universal">• الحزمة الشاملة Universal (~21MB): تضم arm64-v8a وarmeabi-v7a معاً أوفلاين دون مكتبات x86.</string>
     <string name="about_developer_line">المطور: عبد العزيز حاتم (AbdulAziz Hatem)</string>
     <string name="about_license_line">الترخيص: رخصة جنو العمومية (GNU General Public License v3.0 - GPLv3) - حر ومفتوح المصدر 100% للأبد.</string>
     <string name="btn_visit_github">زيارة مستودع المشروع على GitHub</string>

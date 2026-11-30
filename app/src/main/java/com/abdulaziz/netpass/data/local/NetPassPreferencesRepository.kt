@@ -3,6 +3,7 @@ package com.abdulaziz.netpass.data.local
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -24,6 +25,7 @@ private const val DATASTORE_NAME = "netpass_datastore"
 
 private val Context.netPassDataStore: DataStore<Preferences> by preferencesDataStore(
     name = DATASTORE_NAME,
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
     produceMigrations = { context ->
         listOf(SharedPreferencesMigration(context, LEGACY_PREFS_NAME))
     }

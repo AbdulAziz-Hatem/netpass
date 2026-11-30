@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.abdulaziz.netpass.R
-import com.abdulaziz.netpass.camera.MoveDirection
 import com.abdulaziz.netpass.camera.RadarLevel
 import com.abdulaziz.netpass.camera.ScanGuidanceEvent
 import com.abdulaziz.netpass.data.local.PreferencesRepository
@@ -41,6 +40,7 @@ class MainViewModel(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     val feedback: FeedbackController = feedbackFactory("")
+    private val guidanceMapper = ScanGuidanceMapper(stringResolver)
 
     private var hasAppliedInitialRoute = false
     private var lastAppliedEngine: String? = null
@@ -271,76 +271,42 @@ class MainViewModel(
     fun onGuidanceEvent(event: ScanGuidanceEvent) {
         if (!_uiState.value.isScanning && event != ScanGuidanceEvent.IdleTimeout) return
 
+        val (message, priority) = guidanceMapper.map(event)
+
         when (event) {
-            ScanGuidanceEvent.SearchingIdle -> {
-                updateCameraStatusAndAnnounce(
-                    message = stringResolver.get(R.string.msg_guide_place_card),
-                    priority = SpeechPriority.DIRECTIONAL_REPLACE
-                )
-            }
-
-            is ScanGuidanceEvent.CardDetected -> {
-                val msg = if (event.direction != null) {
-                    stringResolver.get(
-                        R.string.msg_guide_card_detected_with_dir,
-                        resolveDirectionText(event.direction)
-                    )
-                } else {
-                    stringResolver.get(R.string.msg_guide_card_detected)
-                }
-                updateCameraStatusAndAnnounce(msg, SpeechPriority.DIRECTIONAL_REPLACE)
-            }
-
-            is ScanGuidanceEvent.Aligning -> {
-                updateCameraStatusAndAnnounce(
-                    message = resolveDirectionText(event.direction),
-                    priority = SpeechPriority.DIRECTIONAL_REPLACE
-                )
-            }
-
             ScanGuidanceEvent.HoldStillLocking -> {
                 feedback.playHoldStillCue()
                 feedback.vibrateHoldStill()
-                updateCameraStatusAndAnnounce(
-                    message = stringResolver.get(R.string.msg_guide_hold_still),
-                    priority = SpeechPriority.LOCK_INTERRUPT
-                )
+                updateCameraStatusAndAnnounce(message, priority)
             }
 
             ScanGuidanceEvent.HoldStillNudge -> {
                 feedback.vibrateHoldStill()
-                updateCameraStatusAndAnnounce(
-                    message = stringResolver.get(R.string.msg_guide_hold_still_nudge),
-                    priority = SpeechPriority.LOCK_INTERRUPT
-                )
-            }
-
-            ScanGuidanceEvent.CardLost -> {
-                updateCameraStatusAndAnnounce(
-                    message = stringResolver.get(R.string.msg_guide_card_lost),
-                    priority = SpeechPriority.DIRECTIONAL_REPLACE
-                )
+                updateCameraStatusAndAnnounce(message, priority)
             }
 
             ScanGuidanceEvent.InstantCaptureEmpty -> {
                 feedback.playErrorTone()
-                updateCameraStatusAndAnnounce(
-                    message = stringResolver.get(R.string.msg_instant_capture_empty),
-                    priority = SpeechPriority.LOCK_INTERRUPT
-                )
+                updateCameraStatusAndAnnounce(message, priority)
             }
 
             ScanGuidanceEvent.IdleTimeout -> {
                 stopScanning()
                 feedback.playErrorTone()
-                val msg = stringResolver.get(R.string.msg_idle_timeout)
                 _uiState.update {
                     it.copy(
-                        statusText = msg,
+                        statusText = message,
                         statusSeverity = UiStatusSeverity.INFO
                     )
                 }
-                announceFeedback(msg, priority = SpeechPriority.CRITICAL_FLUSH)
+                announceFeedback(message, priority = priority)
+            }
+
+            ScanGuidanceEvent.SearchingIdle,
+            is ScanGuidanceEvent.CardDetected,
+            is ScanGuidanceEvent.Aligning,
+            ScanGuidanceEvent.CardLost -> {
+                updateCameraStatusAndAnnounce(message, priority)
             }
         }
     }
@@ -544,18 +510,6 @@ class MainViewModel(
     private fun updateCameraStatusAndAnnounce(message: String, priority: SpeechPriority) {
         _uiState.update { it.copy(cameraOverlayStatus = message) }
         announceFeedback(message, priority = priority)
-    }
-
-    private fun resolveDirectionText(direction: MoveDirection): String {
-        val resId = when (direction) {
-            MoveDirection.CLOSER -> R.string.msg_dir_closer
-            MoveDirection.FARTHER -> R.string.msg_dir_farther
-            MoveDirection.LEFT -> R.string.msg_dir_left
-            MoveDirection.RIGHT -> R.string.msg_dir_right
-            MoveDirection.FORWARD -> R.string.msg_dir_forward
-            MoveDirection.BACKWARD -> R.string.msg_dir_backward
-        }
-        return stringResolver.get(resId)
     }
 
     override fun onCleared() {

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   unit-tests:
-    name: Run Full & Lite Unit Tests
+    name: Run Debug Unit Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -33,10 +33,10 @@ jobs:
         run: |
           yes | sdkmanager --licenses || true
 
-      - name: Run Full & Lite Debug Unit Tests
+      - name: Run Debug Unit Tests
         run: |
           chmod +x gradlew
-          ./gradlew testFullDebugUnitTest testLiteDebugUnitTest --stacktrace
+          ./gradlew testDebugUnitTest --stacktrace
 
       - name: Upload Test Reports on Failure
         if: failure()

@@ -14,11 +14,13 @@ NetPass is a sovereign, zero-telemetry, offline-first Android application design
 - **Build System:** Gradle 9.6.0, Android Gradle Plugin (AGP) 9.5.1, Kotlin Compose 2.4.21.
 - **UI Framework:** Jetpack Compose BOM 2026.09.00 with Material 3 (M3).
 
-## 3. Product Flavors
-Two flavors exist under the `edition` dimension:
-- `full`: Bundled offline ML Kit (`com.google.mlkit:text-recognition:16.0.1`), zero dependencies on Google Play Services, larger APK (~21MB).
-- `lite`: Unbundled ML Kit (`play-services-mlkit-text-recognition:19.0.2`), requires Google Play Services to download model, minimal APK (~2.7MB).
-- Target flavor-specific dependencies using `fullImplementation` and `liteImplementation`.
+## 3. Distribution Architecture & ABI Splits
+NetPass ships as a single **100% offline edition** using bundled ML Kit (`com.google.mlkit:text-recognition:16.0.1`), with zero dependency on Google Play Services and no product flavors.
+- ABI splits (`splits.abi` in `app/build.gradle.kts`, with `isUniversalApk = true`) generate three standalone offline APKs with monotonic `versionCode` offsets derived from `baseVersionCode` (18):
+  - `arm64-v8a`: `baseVersionCode * 10 + 2` (182)
+  - `armeabi-v7a`: `baseVersionCode * 10 + 1` (181)
+  - `universal`: `baseVersionCode * 10 + 0` (180), bundling only `arm64-v8a` + `armeabi-v7a` (~21MB) while excluding `x86`, `x86_64`, and `mips*` `.so` libraries via `packaging.jniLibs.excludes`.
+- Do NOT add `ndk.abiFilters` to `defaultConfig` because it is mutually exclusive with `splits.abi` in AGP.
 
 ## 4. Build & Test Commands
 Run all commands inside `netpass/`:
@@ -28,20 +30,22 @@ Run all commands inside `netpass/`:
 ./gradlew clean
 
 # Run all unit tests
-./gradlew testFullDebugUnitTest testLiteDebugUnitTest --stacktrace
+./gradlew testDebugUnitTest --stacktrace
 
 # Run a single test class
-./gradlew testFullDebugUnitTest --tests "com.abdulaziz.netpass.VoucherValidationTest"
+./gradlew testDebugUnitTest --tests "com.abdulaziz.netpass.VoucherValidationTest"
 
 # Run a single unit test method
-./gradlew testFullDebugUnitTest --tests "com.abdulaziz.netpass.VoucherValidationTest.normalizeToAsciiDigits_convertsArabicAndPersianDigitsCorrectly"
+./gradlew testDebugUnitTest --tests "com.abdulaziz.netpass.VoucherValidationTest.normalizeToAsciiDigits_convertsArabicAndPersianDigitsCorrectly"
 
-# Assemble Debug APKs
-./gradlew assembleFullDebug
-./gradlew assembleLiteDebug
+# Assemble Debug APKs (ABI splits + universal)
+./gradlew assembleDebug
 
 # Assemble Release APKs (Requires signing env vars: KEYSTORE_PATH, KEYSTORE_PASSWORD, KEYSTORE_KEY_ALIAS, KEYSTORE_KEY_PASSWORD)
-./gradlew assembleFullRelease assembleLiteRelease
+./gradlew assembleRelease
+
+# When building locally with Termux Gradle init scripts that restrict ABIs, pass ADEV_ALL_ABIS=1 to build all ABI splits:
+ADEV_ALL_ABIS=1 ./gradlew assembleDebug
 ```
 
 ## 5. Architectural Non-Negotiables

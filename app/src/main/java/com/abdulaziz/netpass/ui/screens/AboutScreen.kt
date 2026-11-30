@@ -276,7 +276,7 @@ fun AboutScreen(
                 }
             }
 
-            // Card 3: Distribution Editions
+            // Card 3: Offline Distribution Builds (ABI Splits)
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -307,12 +307,17 @@ fun AboutScreen(
                             )
                         }
                         Text(
-                            text = stringResource(R.string.about_edition_full),
+                            text = stringResource(R.string.about_edition_arm64),
                             fontSize = 12.sp,
                             lineHeight = 18.sp
                         )
                         Text(
-                            text = stringResource(R.string.about_edition_lite),
+                            text = stringResource(R.string.about_edition_armeabi),
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        )
+                        Text(
+                            text = stringResource(R.string.about_edition_universal),
                             fontSize = 12.sp,
                             lineHeight = 18.sp
                         )
