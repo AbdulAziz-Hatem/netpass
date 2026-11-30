@@ -17,6 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,12 +28,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -39,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abdulaziz.netpass.R
+import com.abdulaziz.netpass.domain.VoucherValidator
 import com.abdulaziz.netpass.model.VoucherRecord
 import com.abdulaziz.netpass.ui.components.copyVoucherPinToClipboard
 import java.text.SimpleDateFormat
@@ -55,6 +64,8 @@ fun HistoryTab(
 ) {
     val context = LocalContext.current
     val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    val isArabic = Locale.getDefault().language == "ar"
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -78,7 +89,7 @@ fun HistoryTab(
                 )
                 if (historyList.isNotEmpty()) {
                     TextButton(
-                        onClick = onClearHistory,
+                        onClick = { showClearConfirmDialog = true },
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
@@ -118,14 +129,28 @@ fun HistoryTab(
             key = { "${it.pin}_${it.timestamp}" }
         ) { item ->
             val dateStr = dateFormatter.format(Date(item.timestamp))
-            val itemDesc = stringResource(R.string.cd_history_item, item.pin, dateStr)
-            val copyDesc = stringResource(R.string.cd_copy_pin, item.pin)
-            val reLoginDesc = stringResource(R.string.cd_relogin_pin, item.pin)
+            val spokenPin = VoucherValidator.formatPinForSpeech(item.pin, isArabic)
+            val itemDesc = stringResource(R.string.cd_history_item, spokenPin, dateStr)
+            val copyDesc = stringResource(R.string.cd_copy_pin)
+            val reLoginDesc = stringResource(R.string.cd_relogin_pin)
 
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics(mergeDescendants = true) { contentDescription = itemDesc },
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = itemDesc
+                        customActions = listOf(
+                            CustomAccessibilityAction(copyDesc) {
+                                copyVoucherPinToClipboard(context, item.pin)
+                                onCopySuccess()
+                                true
+                            },
+                            CustomAccessibilityAction(reLoginDesc) {
+                                onReLogin(item.pin)
+                                true
+                            }
+                        )
+                    },
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Row(
@@ -176,5 +201,42 @@ fun HistoryTab(
                 }
             }
         }
+    }
+
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.dialog_clear_history_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.dialog_clear_history_body, historyList.size),
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirmDialog = false
+                        onClearHistory()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text(stringResource(R.string.btn_confirm_clear))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            }
+        )
     }
 }

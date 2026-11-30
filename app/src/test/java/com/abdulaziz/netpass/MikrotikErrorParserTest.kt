@@ -1,8 +1,12 @@
 package com.abdulaziz.netpass
 
+import com.abdulaziz.netpass.network.ChapChallenge
 import com.abdulaziz.netpass.network.MikrotikErrorParser
+import com.abdulaziz.netpass.network.MikrotikErrorType
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +28,51 @@ class MikrotikErrorParserTest {
             MikrotikErrorParser.extractError("Traffic limit reached")
         )
         assertNull(MikrotikErrorParser.extractError("<html><body>Welcome</body></html>"))
+    }
+
+    @Test
+    fun extractErrorType_ignoresAriaInvalidAndCssInvalidFeedback() {
+        val html = """
+            <html><body>
+            <form><input aria-invalid="false" /><span class="invalid-feedback"></span></form>
+            </body></html>
+        """.trimIndent()
+        assertNull(MikrotikErrorParser.extractErrorType(html))
+        assertNull(MikrotikErrorParser.extractError(html))
+    }
+
+    @Test
+    fun extractErrorType_distinguishesRecoverableAndTerminalErrors() {
+        val invalidCreds = MikrotikErrorParser.extractErrorType("Invalid username or password")
+        assertEquals(MikrotikErrorType.INVALID_CREDENTIALS, invalidCreds)
+        assertFalse(invalidCreds!!.isTerminalForVoucher)
+
+        val uptimeExpired = MikrotikErrorParser.extractErrorType("User has reached uptime limit")
+        assertEquals(MikrotikErrorType.UPTIME_LIMIT, uptimeExpired)
+        assertTrue(uptimeExpired!!.isTerminalForVoucher)
+    }
+
+    @Test
+    fun extractChapChallenge_andComputeChapResponse_decodesOctalEscapesCorrectly() {
+        val html = """
+            <script>
+            document.sendin.password.value = hexMD5('\001\002' + document.login.password.value + '\377\012');
+            </script>
+        """.trimIndent()
+        val chap = MikrotikErrorParser.extractChapChallenge(html)
+        assertNotNull(chap)
+        assertArrayEquals(byteArrayOf(0x01, 0x02), chap!!.chapId)
+        assertArrayEquals(byteArrayOf(0xFF.toByte(), 0x0A), chap.chapChallenge)
+
+        val digest = MikrotikErrorParser.computeChapResponse("1234", ChapChallenge(chap.chapId, chap.chapChallenge))
+        assertEquals(32, digest.length)
+        assertEquals(digest, MikrotikErrorParser.computeChapResponse("1234", chap))
+    }
+
+    @Test
+    fun extractChapChallenge_ignoresUnsubstitutedTemplatePlaceholders() {
+        val html = """hexMD5('$(chap-id)' + document.login.password.value + '$(chap-challenge)')"""
+        assertNull(MikrotikErrorParser.extractChapChallenge(html))
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.abdulaziz.netpass.data.local
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -24,6 +25,7 @@ private const val DATASTORE_NAME = "netpass_datastore"
 
 private val Context.netPassDataStore: DataStore<Preferences> by preferencesDataStore(
     name = DATASTORE_NAME,
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
     produceMigrations = { context ->
         listOf(SharedPreferencesMigration(context, LEGACY_PREFS_NAME))
     }
@@ -123,7 +125,7 @@ class NetPassPreferencesRepository(
         val (safeMin, safeMax) = VoucherValidator.normalizeBounds(rawMin, rawMax)
 
         return AppSettings(
-            gatewayIp = prefs[Keys.GATEWAY_IP] ?: "10.0.0.1",
+            gatewayIp = prefs[Keys.GATEWAY_IP] ?: "",
             autoLoginOnScan = prefs[Keys.AUTO_LOGIN_ON_SCAN] ?: true,
             voiceAnnounce = prefs[Keys.VOICE_ANNOUNCE] ?: true,
             selectedVoiceName = prefs[Keys.SELECTED_VOICE_NAME] ?: "",

@@ -5,13 +5,12 @@
 }
 
 # Google ML Kit Text Recognition and Common components
--keep class com.google.mlkit.** { *; }
--keep class com.google.android.gms.** { *; }
+-keep class com.google.mlkit.vision.text.** { *; }
+-keep class com.google.mlkit.common.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
 
-# CameraX Core & Lifecycle
--keep class androidx.camera.** { *; }
+# CameraX Core & Lifecycle (consumer ProGuard rules are shipped in CameraX AARs)
 -dontwarn androidx.camera.**
 
 # NetPass Models

@@ -1,29 +1,28 @@
 package com.abdulaziz.netpass.feedback
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
-import android.view.accessibility.AccessibilityEvent
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
+import com.abdulaziz.netpass.camera.RadarLevel
+import java.lang.ref.WeakReference
 import java.util.Locale
-import kotlin.math.sin
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class FeedbackManager(
     context: Context,
@@ -31,199 +30,349 @@ class FeedbackManager(
 ) : TextToSpeech.OnInitListener, FeedbackController {
 
     private val appContext = context.applicationContext
+    private val tonePlayer = PcmTonePlayer()
+    private val hapticHelper = HapticHelper(appContext)
+
+    @Volatile
     private var tts: TextToSpeech? = null
+
+    @Volatile
+    private var isTtsEnabled = false
+
     @Volatile
     private var isTtsReady = false
-    @Volatile
-    private var isReleased = false
 
-    // Serialize all AudioTrack operations onto a single worker to prevent stop/reload/play races.
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val audioDispatcher = Dispatchers.Default.limitedParallelism(1)
-    private val audioScope = CoroutineScope(audioDispatcher + SupervisorJob())
+    private val released = AtomicBoolean(false)
+    private val isReleased: Boolean
+        get() = released.get()
+
+    private var ttsGeneration = 0L
+    private var directionalLockoutUntilMs = 0L
+    private var pendingSpeechRunnable: Runnable? = null
+    private var pendingDirectionalRunnable: Runnable? = null
+    private var pendingInitialSpeak: Triple<String, String, SpeechPriority>? = null
+
+    @Volatile
+    private var accessibilityViewRef: WeakReference<View>? = null
+    private val utteranceCounter = AtomicInteger(0)
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val accessibilityManager = appContext.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-    val isScreenReaderActive: Boolean
-        get() = accessibilityManager?.isEnabled == true && accessibilityManager.isTouchExplorationEnabled
+    private val accessibilityManager =
+        appContext.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+    private val audioManager =
+        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { }
 
-    private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-        vm?.defaultVibrator
-    } else {
-        @Suppress("DEPRECATION")
-        appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-    }
-
-    private val sampleRate = 44100
-    private val radarBuffer: ShortArray by lazy { generateSineBuffer(880.0, 25, 0.25f) }
-    private val errorBuffer: ShortArray by lazy { generateErrorBuffer() }
-    private val successBuffer: ShortArray by lazy { generateSuccessChordBuffer() }
-
-    private var radarTrack: AudioTrack? = null
-    private var successTrack: AudioTrack? = null
-    private var errorTrack: AudioTrack? = null
-
-    init {
-        initTts(enginePackage)
-        initAudioTracks()
-    }
-
-    private fun createStaticTrack(buffer: ShortArray): AudioTrack? {
-        return try {
-            val track = AudioTrack.Builder()
+    private val focusRequest: AudioFocusRequest? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(buffer.size * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setOnAudioFocusChangeListener(focusChangeListener)
                 .build()
-
-            track.write(buffer, 0, buffer.size)
-            track
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed creating static AudioTrack", e)
+        } else {
             null
         }
-    }
 
-    private fun initAudioTracks() {
-        audioScope.launch {
-            if (isReleased) return@launch
-            radarTrack = createStaticTrack(radarBuffer)
-            successTrack = createStaticTrack(successBuffer)
-            errorTrack = createStaticTrack(errorBuffer)
+    val isScreenReaderActive: Boolean
+        get() {
+            val am = accessibilityManager ?: return false
+            if (!am.isEnabled) return false
+            return am.isTouchExplorationEnabled ||
+                am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_SPOKEN).isNotEmpty()
+        }
+
+    private inline fun runOnMainThread(crossinline action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            mainHandler.post { action() }
         }
     }
 
-    private fun getOrRecreateTrack(buffer: ShortArray, currentTrack: AudioTrack?): AudioTrack? {
-        if (currentTrack != null && currentTrack.state == AudioTrack.STATE_INITIALIZED) {
-            return currentTrack
-        }
-        try {
-            currentTrack?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed releasing uninitialized AudioTrack", e)
-        }
-        return createStaticTrack(buffer)
-    }
-
-    private fun playPreloadedTrack(
-        buffer: ShortArray,
-        trackProvider: () -> AudioTrack?,
-        trackUpdater: (AudioTrack?) -> Unit
-    ) {
+    // Must only be called on the main thread.
+    private fun initTts(pkg: String) {
+        shutdownTts()
+        enginePackage = pkg
         if (isReleased) return
-        audioScope.launch {
-            if (isReleased) return@launch
-            try {
-                val track = getOrRecreateTrack(buffer, trackProvider())
-                trackUpdater(track)
-                if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
-                    try {
-                        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                            track.stop()
-                        }
-                        track.reloadStaticData()
-                        track.play()
-                    } catch (e: IllegalStateException) {
-                        Log.w(TAG, "AudioTrack reload failed, recreating static track", e)
-                        val freshTrack = createStaticTrack(buffer)
-                        trackUpdater(freshTrack)
-                        freshTrack?.play()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "AudioTrack playback failed", e)
+
+        val expectedGeneration = ttsGeneration
+        val listener = object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) = abandonDuckFocus()
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) = abandonDuckFocus()
+            override fun onError(utteranceId: String?, errorCode: Int) = abandonDuckFocus()
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = abandonDuckFocus()
+        }
+
+        val initListener = TextToSpeech.OnInitListener { status ->
+            runOnMainThread {
+                handleTtsInit(status, expectedGeneration)
             }
         }
-    }
 
-    private fun initTts(pkg: String) {
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error resetting previous TTS instance", e)
-        }
-        isTtsReady = false
-        enginePackage = pkg
-        tts = if (pkg.isNotEmpty()) {
-            TextToSpeech(appContext, this, pkg)
+        val instance = if (pkg.isNotEmpty()) {
+            TextToSpeech(appContext, initListener, pkg)
         } else {
-            TextToSpeech(appContext, this)
+            TextToSpeech(appContext, initListener)
         }
+        instance.setOnUtteranceProgressListener(listener)
+        tts = instance
     }
 
-    override fun setEngine(pkg: String) {
-        if (!isReleased && pkg != enginePackage) {
-            initTts(pkg)
-        }
-    }
-
-    override fun getInstalledEngines(): List<TtsEngineItem> {
-        return try {
-            tts?.engines?.map { TtsEngineItem(it.name, it.label) } ?: emptyList()
+    // Must only be called on the main thread.
+    private fun shutdownTts() {
+        ttsGeneration++
+        isTtsReady = false
+        pendingInitialSpeak = null
+        abandonDuckFocus()
+        val current = tts
+        tts = null
+        try {
+            current?.stop()
+            current?.shutdown()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed querying installed TTS engines", e)
-            emptyList()
+            Log.w(TAG, "Error resetting TTS instance", e)
         }
     }
 
-    override fun onInit(status: Int) {
-        if (isReleased) return
+    // Must only be called on the main thread.
+    private fun handleTtsInit(status: Int, expectedGeneration: Long) {
+        if (isReleased || !isTtsEnabled || expectedGeneration != ttsGeneration) return
+        val engine = tts ?: return
         if (status == TextToSpeech.SUCCESS) {
             val defaultLocale = Locale.getDefault()
             val targetLocale = when (defaultLocale.language) {
                 "ar", "en" -> defaultLocale
                 else -> Locale.forLanguageTag("ar")
             }
-            tts?.language = targetLocale
+            engine.language = targetLocale
             isTtsReady = true
+            pendingInitialSpeak?.let { (text, voiceName, priority) ->
+                pendingInitialSpeak = null
+                dispatchSpeechInternal(text, useAppTts = true, voiceName = voiceName, priority = priority)
+            }
+        } else {
+            isTtsReady = false
+            pendingInitialSpeak = null
         }
     }
 
-    override fun speak(text: String, enabled: Boolean, voiceName: String) {
-        if (!enabled || isReleased) return
-
-        if (isScreenReaderActive) {
-            try {
-                val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_ANNOUNCEMENT).apply {
-                    className = javaClass.name
-                    packageName = appContext.packageName
-                    this.text.add(text)
-                }
-                accessibilityManager?.sendAccessibilityEvent(event)
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed dispatching accessibility announcement", e)
+    override fun setTtsEnabled(enabled: Boolean) {
+        if (isReleased) return
+        runOnMainThread {
+            if (isReleased) return@runOnMainThread
+            isTtsEnabled = enabled
+            if (enabled && tts == null) {
+                initTts(enginePackage)
+            } else if (!enabled && tts != null) {
+                shutdownTts()
             }
         }
+    }
 
-        if (!isTtsReady) return
-        tts?.let { engine ->
-            if (voiceName.isNotEmpty()) {
-                val found = engine.voices?.find { it.name == voiceName }
-                if (found != null) engine.voice = found
+    override fun setEngine(pkg: String) {
+        if (isReleased) return
+        runOnMainThread {
+            if (isReleased || pkg == enginePackage) return@runOnMainThread
+            enginePackage = pkg
+            if (isTtsEnabled) {
+                initTts(pkg)
             }
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "NetPassUtteranceId")
+        }
+    }
+
+    override fun attachAccessibilityView(view: View) {
+        accessibilityViewRef = WeakReference(view)
+    }
+
+    override fun detachAccessibilityView(view: View) {
+        if (accessibilityViewRef?.get() === view) {
+            accessibilityViewRef = null
+        }
+    }
+
+    override fun getInstalledEngines(): List<TtsEngineItem> {
+        val pm = appContext.packageManager
+        val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
+        val fromPackageManager = try {
+            val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentServices(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentServices(intent, 0)
+            }
+            resolveInfos.mapNotNull { info ->
+                val pkg = info.serviceInfo?.packageName ?: return@mapNotNull null
+                val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                TtsEngineItem(pkg, label)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed querying TTS services via PackageManager", e)
+            emptyList()
+        }
+
+        val fromTts = try {
+            tts?.engines?.mapNotNull { engine ->
+                val pkg = engine.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val label = engine.label?.takeIf { it.isNotBlank() } ?: pkg
+                TtsEngineItem(pkg, label)
+            } ?: emptyList()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed querying installed TTS engines", e)
+            emptyList()
+        }
+
+        return (fromTts + fromPackageManager)
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase(Locale.getDefault()) }
+    }
+
+    override fun onInit(status: Int) {
+        runOnMainThread {
+            handleTtsInit(status, ttsGeneration)
+        }
+    }
+
+    override fun speak(
+        text: String,
+        enabled: Boolean,
+        voiceName: String,
+        priority: SpeechPriority,
+        delayMs: Long
+    ) {
+        if (isReleased || text.isBlank()) return
+
+        runOnMainThread {
+            if (isReleased) return@runOnMainThread
+            val now = SystemClock.elapsedRealtime()
+            when (priority) {
+                SpeechPriority.DIRECTIONAL_REPLACE -> {
+                    if (now < directionalLockoutUntilMs) return@runOnMainThread
+                }
+
+                SpeechPriority.LOCK_INTERRUPT -> {
+                    pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
+                    pendingDirectionalRunnable = null
+                    directionalLockoutUntilMs = now + 1100L
+                }
+
+                SpeechPriority.CRITICAL_FLUSH -> {
+                    pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
+                    pendingDirectionalRunnable = null
+                    pendingSpeechRunnable?.let { mainHandler.removeCallbacks(it) }
+                    pendingSpeechRunnable = null
+                    directionalLockoutUntilMs = now + 2200L
+                }
+            }
+
+            val runnable = Runnable {
+                dispatchSpeechInternal(text, useAppTts = enabled, voiceName = voiceName, priority = priority)
+            }
+
+            if (priority == SpeechPriority.DIRECTIONAL_REPLACE) {
+                pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingDirectionalRunnable = runnable
+            } else {
+                pendingSpeechRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingSpeechRunnable = runnable
+            }
+
+            if (delayMs > 0L) {
+                mainHandler.postDelayed(runnable, delayMs)
+            } else {
+                runnable.run()
+            }
+        }
+    }
+
+    // Must only be called on the main thread.
+    private fun dispatchSpeechInternal(
+        text: String,
+        useAppTts: Boolean,
+        voiceName: String,
+        priority: SpeechPriority
+    ) {
+        if (isReleased) return
+
+        if (useAppTts) {
+            if (!isTtsEnabled) {
+                setTtsEnabled(true)
+            }
+            if (!isTtsReady) {
+                pendingInitialSpeak = Triple(text, voiceName, priority)
+                return
+            }
+            tts?.let { engine ->
+                if (voiceName.isNotEmpty()) {
+                    val found = engine.voices?.find { it.name == voiceName }
+                    if (found != null) engine.voice = found
+                }
+                requestDuckFocus()
+                val utteranceId = "NetPass_${utteranceCounter.incrementAndGet()}"
+                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            }
+        } else if (isScreenReaderActive) {
+            val view = accessibilityViewRef?.get()
+            if (view != null && view.isAttachedToWindow) {
+                announceViaView(view, text)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun announceViaView(view: View, text: String) {
+        try {
+            view.announceForAccessibility(text)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed dispatching View.announceForAccessibility", e)
+        }
+    }
+
+    private fun requestDuckFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.requestAudioFocus(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    focusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioFocus request failed", e)
+        }
+    }
+
+    private fun abandonDuckFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioFocus abandon failed", e)
         }
     }
 
     override fun showToast(message: String) {
-        if (isReleased) return
-        mainHandler.post {
-            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+        if (isReleased || message.isBlank()) return
+        runOnMainThread {
+            if (!isReleased) {
+                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -231,7 +380,7 @@ class FeedbackManager(
         return try {
             tts?.voices
                 ?.filter { it.locale.language.startsWith("ar") || it.locale.language.startsWith("en") }
-                ?.toList()
+                ?.sortedBy { it.name }
                 ?: emptyList()
         } catch (e: Exception) {
             Log.w(TAG, "Failed querying TTS voices", e)
@@ -239,122 +388,33 @@ class FeedbackManager(
         }
     }
 
-    private fun generateSineBuffer(freqHz: Double, durationMs: Int, volume: Float): ShortArray {
-        val numSamples = (sampleRate * (durationMs / 1000.0)).toInt()
-        val buffer = ShortArray(numSamples)
-        for (i in 0 until numSamples) {
-            val angle = 2.0 * Math.PI * i / (sampleRate / freqHz)
-            val fadeFactor = when {
-                i < 150 -> i / 150.0
-                i > numSamples - 300 -> (numSamples - i) / 300.0
-                else -> 1.0
-            }
-            buffer[i] = (sin(angle) * 32767 * volume * fadeFactor).toInt().toShort()
-        }
-        return buffer
-    }
+    override fun playSuccessChord() = tonePlayer.playSuccessChord()
 
-    private fun generateSuccessChordBuffer(): ShortArray {
-        val c5 = generateSineBuffer(523.25, 90, 0.6f)
-        val e5 = generateSineBuffer(659.25, 90, 0.65f)
-        val g5 = generateSineBuffer(783.99, 180, 0.7f)
-        val gap = ShortArray((sampleRate * 0.05).toInt())
+    override fun playErrorTone() = tonePlayer.playErrorTone()
 
-        val total = c5.size + gap.size + e5.size + gap.size + g5.size
-        val result = ShortArray(total)
-        var offset = 0
+    override fun playRadarTick(level: RadarLevel) = tonePlayer.playRadarTick(level)
 
-        System.arraycopy(c5, 0, result, offset, c5.size); offset += c5.size
-        System.arraycopy(gap, 0, result, offset, gap.size); offset += gap.size
-        System.arraycopy(e5, 0, result, offset, e5.size); offset += e5.size
-        System.arraycopy(gap, 0, result, offset, gap.size); offset += gap.size
-        System.arraycopy(g5, 0, result, offset, g5.size)
+    override fun playHoldStillCue() = tonePlayer.playHoldStillCue()
 
-        return result
-    }
+    override fun playCaptureShutter() = tonePlayer.playCaptureShutter()
 
-    private fun generateErrorBuffer(): ShortArray {
-        val high = generateSineBuffer(280.0, 110, 0.75f)
-        val gap = ShortArray((sampleRate * 0.04).toInt())
-        val low = generateSineBuffer(130.0, 190, 0.8f)
+    override fun vibrateSuccess() = hapticHelper.vibrateSuccess()
 
-        val total = high.size + gap.size + low.size
-        val result = ShortArray(total)
-        var offset = 0
+    override fun vibrateError() = hapticHelper.vibrateError()
 
-        System.arraycopy(high, 0, result, offset, high.size); offset += high.size
-        System.arraycopy(gap, 0, result, offset, gap.size); offset += gap.size
-        System.arraycopy(low, 0, result, offset, low.size)
+    override fun vibrateHoldStill() = hapticHelper.vibrateHoldStill()
 
-        return result
-    }
-
-    override fun playSuccessChord() {
-        playPreloadedTrack(successBuffer, { successTrack }, { successTrack = it })
-    }
-
-    override fun playErrorTone() {
-        playPreloadedTrack(errorBuffer, { errorTrack }, { errorTrack = it })
-    }
-
-    override fun playRadarTick() {
-        playPreloadedTrack(radarBuffer, { radarTrack }, { radarTrack = it })
-    }
-
-    override fun vibrateSuccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 90, 60, 160), -1))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(longArrayOf(0, 90, 60, 160), -1)
-        }
-    }
-
-    override fun vibrateError() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 220, 80, 220, 80, 220), -1))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(longArrayOf(0, 220, 80, 220, 80, 220), -1)
-        }
-    }
-
-    override fun vibrateFound() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(70)
-        }
-    }
-
-    private fun releaseTrackSafely(track: AudioTrack?) {
-        try {
-            track?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed releasing AudioTrack", e)
-        }
-    }
+    override fun vibrateFound() = hapticHelper.vibrateFound()
 
     override fun release() {
-        if (isReleased) return
-        isReleased = true
-        isTtsReady = false
-        try {
-            tts?.stop()
-            tts?.shutdown()
-            tts = null
-        } catch (e: Exception) {
-            Log.w(TAG, "Error shutting down TTS", e)
-        }
-        audioScope.launch {
-            releaseTrackSafely(radarTrack)
-            radarTrack = null
-            releaseTrackSafely(successTrack)
-            successTrack = null
-            releaseTrackSafely(errorTrack)
-            errorTrack = null
-            audioScope.cancel()
+        if (!released.compareAndSet(false, true)) return
+        accessibilityViewRef = null
+        tonePlayer.release()
+        runOnMainThread {
+            mainHandler.removeCallbacksAndMessages(null)
+            pendingDirectionalRunnable = null
+            pendingSpeechRunnable = null
+            shutdownTts()
         }
     }
 

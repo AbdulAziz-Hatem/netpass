@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Info
@@ -47,12 +48,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -64,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abdulaziz.netpass.R
+import com.abdulaziz.netpass.model.UiStatusSeverity
 import com.abdulaziz.netpass.ui.components.copyVoucherPinToClipboard
 
 @Composable
@@ -71,23 +70,19 @@ fun ScanTab(
     pinText: String,
     onPinChange: (String) -> Unit,
     statusText: String,
+    statusSeverity: UiStatusSeverity,
     isLoggingIn: Boolean,
     onStartScan: () -> Unit,
     onExecuteLogin: (String) -> Unit,
+    onCancelLogin: () -> Unit,
     onCopySuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val scanCardDesc = stringResource(R.string.cd_scan_card)
     val pinStateDesc = if (pinText.isEmpty()) {
         stringResource(R.string.pin_field_empty_state)
     } else {
         stringResource(R.string.pin_field_digits_state, pinText.length)
-    }
-    val loginButtonDesc = if (isLoggingIn) {
-        stringResource(R.string.cd_login_in_progress)
-    } else {
-        stringResource(R.string.cd_login_action)
     }
 
     LazyColumn(
@@ -97,7 +92,6 @@ fun ScanTab(
         verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // بطاقة المسح السريع بالكاميرا مع تباين عالي ومساحة لمس مريحة
         item {
             Card(
                 modifier = Modifier
@@ -106,7 +100,6 @@ fun ScanTab(
                     .clickable(onClick = onStartScan)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
-                        contentDescription = scanCardDesc
                     },
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -149,7 +142,6 @@ fun ScanTab(
             }
         }
 
-        // بطاقة حقل الإدخال وزر تسجيل الدخول
         item {
             Card(
                 modifier = Modifier
@@ -165,16 +157,10 @@ fun ScanTab(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.pin_field_label),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
                     OutlinedTextField(
                         value = pinText,
                         onValueChange = onPinChange,
+                        label = { Text(stringResource(R.string.pin_field_label)) },
                         placeholder = {
                             Text(
                                 text = stringResource(R.string.pin_field_placeholder),
@@ -208,12 +194,8 @@ fun ScanTab(
                         enabled = !isLoggingIn && pinText.isNotEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
-                            .minimumInteractiveComponentSize()
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = loginButtonDesc
-                            },
+                            .heightIn(min = 56.dp)
+                            .minimumInteractiveComponentSize(),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary
@@ -242,6 +224,25 @@ fun ScanTab(
                         }
                     }
 
+                    if (isLoggingIn) {
+                        OutlinedButton(
+                            onClick = onCancelLogin,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize(),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.btn_cancel_login),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
+
                     OutlinedButton(
                         onClick = {
                             copyVoucherPinToClipboard(context, pinText)
@@ -250,7 +251,7 @@ fun ScanTab(
                         enabled = pinText.isNotEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .minimumInteractiveComponentSize(),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -266,37 +267,30 @@ fun ScanTab(
             }
         }
 
-        // بطاقة الحالة والتغذية الراجعة الفورية الحية الملونة
         item {
             AnimatedVisibility(
                 visible = statusText.isNotEmpty(),
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
-                val isSuccess = statusText.contains("نجاح") || statusText.contains("تفعيل") || statusText.contains("التقاط")
-                val isError = statusText.contains("غير صحيح") || statusText.contains("رفض") ||
-                    statusText.contains("تعذر") || statusText.contains("فشل") || statusText.contains("غير صالح")
-
-                val containerColor = when {
-                    isSuccess -> Color(0xFF1B5E20)
-                    isError -> MaterialTheme.colorScheme.errorContainer
-                    else -> MaterialTheme.colorScheme.secondaryContainer
+                val containerColor = when (statusSeverity) {
+                    UiStatusSeverity.SUCCESS -> Color(0xFF1B5E20)
+                    UiStatusSeverity.ERROR -> MaterialTheme.colorScheme.errorContainer
+                    UiStatusSeverity.INFO, UiStatusSeverity.NONE -> MaterialTheme.colorScheme.secondaryContainer
                 }
-                val contentColor = when {
-                    isSuccess -> Color.White
-                    isError -> MaterialTheme.colorScheme.onErrorContainer
-                    else -> MaterialTheme.colorScheme.onSecondaryContainer
+                val contentColor = when (statusSeverity) {
+                    UiStatusSeverity.SUCCESS -> Color.White
+                    UiStatusSeverity.ERROR -> MaterialTheme.colorScheme.onErrorContainer
+                    UiStatusSeverity.INFO, UiStatusSeverity.NONE -> MaterialTheme.colorScheme.onSecondaryContainer
                 }
-                val statusIcon = when {
-                    isSuccess -> Icons.Default.CheckCircle
-                    isError -> Icons.Default.Error
-                    else -> Icons.Default.Info
+                val statusIcon = when (statusSeverity) {
+                    UiStatusSeverity.SUCCESS -> Icons.Default.CheckCircle
+                    UiStatusSeverity.ERROR -> Icons.Default.Error
+                    UiStatusSeverity.INFO, UiStatusSeverity.NONE -> Icons.Default.Info
                 }
 
                 Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Assertive },
+                    modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
                         containerColor = containerColor
                     ),

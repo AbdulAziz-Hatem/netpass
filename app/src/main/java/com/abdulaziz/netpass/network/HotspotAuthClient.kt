@@ -2,7 +2,8 @@ package com.abdulaziz.netpass.network
 
 data class LoginResult(
     val success: Boolean,
-    val message: String
+    val message: String,
+    val spokenMessage: String = message
 )
 
 interface HotspotAuthClient {

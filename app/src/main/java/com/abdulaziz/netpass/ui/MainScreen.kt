@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -26,17 +25,18 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,12 +64,20 @@ fun MainScreen(
     viewModel: MainViewModel
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         viewModel.onCameraPermissionResult(isGranted)
+    }
+
+    DisposableEffect(hostView) {
+        viewModel.feedback.attachAccessibilityView(hostView)
+        onDispose {
+            viewModel.feedback.detachAccessibilityView(hostView)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -104,24 +112,18 @@ fun MainScreen(
             if (!uiState.isScanning) {
                 TopAppBar(
                     title = {
-                        Column {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp
-                            )
-                            Text(
-                                text = stringResource(R.string.app_tagline),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp
+                        )
                     },
                     actions = {
                         IconButton(
                             onClick = viewModel::toggleDarkTheme,
                             modifier = Modifier
                                 .size(48.dp)
+                                .minimumInteractiveComponentSize()
                                 .semantics { contentDescription = themeToggleDescription }
                         ) {
                             Icon(
@@ -174,10 +176,14 @@ fun MainScreen(
                     zoomRatio = uiState.currentZoom,
                     instantCaptureTrigger = uiState.instantCaptureCounter,
                     radarEnabled = uiState.settings.radarSound,
+                    radarLevel = uiState.radarLevel,
+                    statusMessage = uiState.cameraOverlayStatus,
                     minLen = uiState.settings.minLen,
                     maxLen = uiState.settings.maxLen,
                     onPinDetected = viewModel::onPinDetected,
-                    onGuidanceNeeded = viewModel::onGuidanceNeeded,
+                    onGuidanceEvent = viewModel::onGuidanceEvent,
+                    onRadarLevelChanged = viewModel::onRadarLevelChanged,
+                    onLowLightDetected = viewModel::onLowLightDetected,
                     onRadarPulse = viewModel::onRadarPulse,
                     onClose = viewModel::stopScanning,
                     onToggleZoom = viewModel::toggleZoom,
@@ -190,6 +196,7 @@ fun MainScreen(
                         pinText = uiState.pinText,
                         onPinChange = viewModel::onPinChange,
                         statusText = uiState.statusText,
+                        statusSeverity = uiState.statusSeverity,
                         isLoggingIn = uiState.isLoggingIn,
                         onStartScan = {
                             val isGranted = ContextCompat.checkSelfPermission(
@@ -203,6 +210,7 @@ fun MainScreen(
                             }
                         },
                         onExecuteLogin = { pin -> viewModel.executeLogin(pin) },
+                        onCancelLogin = viewModel::cancelLogin,
                         onCopySuccess = viewModel::onCopySuccess
                     )
 
@@ -217,6 +225,8 @@ fun MainScreen(
                         settings = uiState.settings,
                         onSettingsChange = { updated -> viewModel.updateSettings { updated } },
                         onSelectTtsEngine = viewModel::selectTtsEngine,
+                        onSelectTtsVoice = viewModel::selectTtsVoice,
+                        onTestVoice = viewModel::testVoiceFeedback,
                         activeWifiGateway = uiState.activeWifiGateway,
                         feedback = viewModel.feedback,
                         onOpenAbout = viewModel::openAbout,

@@ -61,16 +61,15 @@
 
 ---
 
-## 📦 حزم التطبيق (Distribution Flavors)
+## 📦 حزم التوزيع المعمارية (Offline ABI Splits)
 
-يوفر المستودع خيارين رئيسيين للبناء لتلبية كافة ظروف الاستخدام والاتصال:
+يصدر التطبيق بنسخة واحدة أوفلاين 100% تضم محرك `com.google.mlkit:text-recognition` مدمجاً دون أي اعتماد على خدمات Google Play، مع تقسيم الحزم حسب معمارية المعالج (`ABI Splits`) لتقليل حجم التنزيل مع توفير حزمة شاملة:
 
-| المعيار | حزمة أوفلاين الكاملة (`Full`) | الحزمة فائقة الخفة (`Lite`) |
+| الحزمة (APK) | المعمارية (`ABI`) | الوصف وحالة الاستخدام |
 | :--- | :--- | :--- |
-| **محرك التعرف (OCR)** | `com.google.mlkit:text-recognition` (Bundled) | `play-services-mlkit-text-recognition` (Unbundled) |
-| **حجم الحزمة (APK)** | **~21 ميجابايت** | **~2.7 ميجابايت فقط** |
-| **الاتصال الخارجي** | أوفلاين بنسبة 100% ولا تتطلب أي خدمات مسبقة. | تستفيد من خدمات Google Play لتنزيل النموذج لمرة واحدة. |
-| **حالات الاستخدام** | الهواتف الخالية من خدمات جوجل (MicroG/AOSP) ومناطق العزلة. | هواتف أندرويد الرسمية والمستخدمين ذوي باقات البيانات المحدودة. |
+| **`netpass-arm64-v8a-signed.apk`** | `arm64-v8a` (64-bit ARM) | الخيار الموصى به لأغلب هواتف أندرويد الحديثة؛ حجم أصغر ويعمل أوفلاين بالكامل. |
+| **`netpass-armeabi-v7a-signed.apk`** | `armeabi-v7a` (32-bit ARM) | مخصص لأجهزة أندرويد الأقدم بمعمارية 32-bit؛ حجم مخفض ويعمل أوفلاين بالكامل. |
+| **`netpass-universal-signed.apk`** | `arm64-v8a` + `armeabi-v7a` | الحزمة الشاملة (~21 ميجابايت) لكافة أجهزة ARM دون مكتبات `x86` / `x86_64`؛ مناسبة لمن لا يعرف معمارية جهازه. |
 
 ---
 
@@ -96,14 +95,17 @@
 git clone https://github.com/AbdulAziz-Hatem/netpass.git
 cd netpass
 
-# 2. بناء نسخة الـ Full المدمجة (Debug)
-./gradlew assembleFullDebug
+# 2. تشغيل اختبارات الوحدة (Debug Unit Tests)
+./gradlew testDebugUnitTest --stacktrace
 
-# 3. بناء نسخة الـ Lite الخفيفة (Debug)
-./gradlew assembleLiteDebug
+# 3. بناء حزم التطوير (Debug ABI Splits + Universal)
+./gradlew assembleDebug
 
 # 4. بناء الحزم الموقعة للإنتاج (يتطلب تهيئة متغيرات بيئة التوقيع)
-./gradlew assembleFullRelease assembleLiteRelease
+./gradlew assembleRelease --stacktrace
+
+# 5. عند البناء محلياً مع سكربتات Termux init التي تقيد المعماريات، فعّل كافة المعماريات عبر:
+ADEV_ALL_ABIS=1 ./gradlew assembleDebug
 ```
 
 ---

@@ -1,11 +1,14 @@
 package com.abdulaziz.netpass.camera
 
 import android.util.Log
+import android.util.Size
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,24 +39,30 @@ fun CameraPreview(
     zoomRatio: Float,
     instantCaptureTrigger: Int,
     radarEnabled: Boolean,
+    radarLevel: RadarLevel,
     minLen: Int,
     maxLen: Int,
     onPinDetected: (String) -> Unit,
-    onGuidanceNeeded: (String) -> Unit,
-    onRadarPulse: () -> Unit,
+    onGuidanceEvent: (ScanGuidanceEvent) -> Unit,
+    onRadarLevelChanged: (RadarLevel) -> Unit,
+    onLowLightDetected: () -> Unit,
+    onRadarPulse: (RadarLevel) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val currentOnPinDetected by rememberUpdatedState(onPinDetected)
-    val currentOnGuidanceNeeded by rememberUpdatedState(onGuidanceNeeded)
+    val currentOnGuidanceEvent by rememberUpdatedState(onGuidanceEvent)
+    val currentOnRadarLevelChanged by rememberUpdatedState(onRadarLevelChanged)
+    val currentOnLowLightDetected by rememberUpdatedState(onLowLightDetected)
     val currentOnRadarPulse by rememberUpdatedState(onRadarPulse)
     val currentZoomRatio by rememberUpdatedState(zoomRatio)
 
     var camera by remember { mutableStateOf<Camera?>(null) }
     var cameraProviderInstance by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var focusRequestToken by remember { mutableStateOf(0) }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
 
     val analyzer = remember {
@@ -62,7 +71,10 @@ fun CameraPreview(
             minLen = minLen,
             maxLen = maxLen,
             onPinDetected = { pin -> currentOnPinDetected(pin) },
-            onGuidanceNeeded = { msg -> currentOnGuidanceNeeded(msg) }
+            onGuidanceEvent = { event -> currentOnGuidanceEvent(event) },
+            onRadarLevelChanged = { level -> currentOnRadarLevelChanged(level) },
+            onLowLightDetected = { currentOnLowLightDetected() },
+            onRequestFocus = { focusRequestToken++ }
         )
     }
 
@@ -72,13 +84,41 @@ fun CameraPreview(
 
     LaunchedEffect(instantCaptureTrigger) {
         if (instantCaptureTrigger > 0) {
+            focusRequestToken++
             analyzer.triggerInstantCapture()
+        }
+    }
+
+    LaunchedEffect(focusRequestToken, camera) {
+        if (focusRequestToken <= 0) return@LaunchedEffect
+        try {
+            val cam = camera ?: return@LaunchedEffect
+            val pView = previewViewRef ?: return@LaunchedEffect
+            if (pView.width > 0 && pView.height > 0) {
+                val centerPoint = pView.meteringPointFactory.createPoint(
+                    pView.width / 2f,
+                    pView.height / 2f
+                )
+                val action = FocusMeteringAction.Builder(
+                    centerPoint,
+                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                )
+                    .setAutoCancelDuration(3000, TimeUnit.MILLISECONDS)
+                    .build()
+                cam.cameraControl.startFocusAndMetering(action)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "On-demand center autofocus failed", e)
         }
     }
 
     LaunchedEffect(torchEnabled, camera) {
         try {
-            camera?.cameraControl?.enableTorch(torchEnabled)
+            camera?.let { cam ->
+                if (cam.cameraInfo.hasFlashUnit()) {
+                    cam.cameraControl.enableTorch(torchEnabled)
+                }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed updating torch state=$torchEnabled", e)
         }
@@ -97,35 +137,33 @@ fun CameraPreview(
         }
     }
 
-    LaunchedEffect(radarEnabled, camera) {
+    LaunchedEffect(radarEnabled, radarLevel, camera) {
+        if (!radarEnabled || camera == null) return@LaunchedEffect
+        val intervalMs = when (radarLevel) {
+            RadarLevel.IDLE -> 2800L
+            RadarLevel.TRACKING_FAR -> 1400L
+            RadarLevel.TRACKING_NEAR -> 750L
+            RadarLevel.LOCKING -> return@LaunchedEffect
+        }
+        if (radarLevel != RadarLevel.IDLE) {
+            currentOnRadarPulse(radarLevel)
+        }
         while (isActive) {
-            delay(2800)
-            if (radarEnabled) currentOnRadarPulse()
-
-            try {
-                val pView = previewViewRef
-                if (pView != null && pView.width > 0 && pView.height > 0) {
-                    val factory = pView.meteringPointFactory
-                    val centerPoint = factory.createPoint(pView.width / 2f, pView.height / 2f)
-                    val action = FocusMeteringAction.Builder(
-                        centerPoint,
-                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-                    )
-                        .setAutoCancelDuration(2500, TimeUnit.MILLISECONDS)
-                        .build()
-                    camera?.cameraControl?.startFocusAndMetering(action)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Periodic center autofocus failed", e)
-            }
+            delay(intervalMs)
+            currentOnRadarPulse(radarLevel)
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            previewViewRef?.keepScreenOn = false
             analyzer.close()
             try {
-                camera?.cameraControl?.enableTorch(false)
+                camera?.let { cam ->
+                    if (cam.cameraInfo.hasFlashUnit()) {
+                        cam.cameraControl.enableTorch(false)
+                    }
+                }
                 cameraProviderInstance?.unbindAll()
             } catch (e: Exception) {
                 Log.w(TAG, "Failed releasing camera bindings", e)
@@ -138,6 +176,7 @@ fun CameraPreview(
         factory = { ctx ->
             val previewView = PreviewView(ctx).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
+                keepScreenOn = true
             }
             previewViewRef = previewView
             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
@@ -151,7 +190,17 @@ fun CameraPreview(
                         it.surfaceProvider = previewView.surfaceProvider
                     }
 
+                    val analysisResolutionSelector = ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(1280, 720),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                            )
+                        )
+                        .build()
+
                     val imageAnalysis = ImageAnalysis.Builder()
+                        .setResolutionSelector(analysisResolutionSelector)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                         .also {
