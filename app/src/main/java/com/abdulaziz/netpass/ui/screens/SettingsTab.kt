@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.abdulaziz.netpass.R
 import com.abdulaziz.netpass.domain.GatewayHostValidator
 import com.abdulaziz.netpass.domain.VoucherValidator
@@ -79,6 +83,8 @@ fun SettingsTab(
     settings: AppSettings,
     onSettingsChange: (AppSettings) -> Unit,
     onSelectTtsEngine: (packageName: String, label: String) -> Unit,
+    onSelectTtsVoice: (voiceName: String, displayLabel: String) -> Unit,
+    onTestVoice: () -> Unit,
     activeWifiGateway: String,
     feedback: FeedbackController,
     onOpenAbout: () -> Unit,
@@ -87,8 +93,30 @@ fun SettingsTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val installedEngines = remember { feedback.getInstalledEngines() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var installedEngines by remember { mutableStateOf(feedback.getInstalledEngines()) }
+    var availableVoices by remember { mutableStateOf(feedback.getAvailableVoices()) }
     var engineDropdownExpanded by remember { mutableStateOf(false) }
+    var voiceDropdownExpanded by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, feedback) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                installedEngines = feedback.getInstalledEngines()
+                availableVoices = feedback.getAvailableVoices()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(settings.selectedTtsEngine, settings.voiceAnnounce) {
+        installedEngines = feedback.getInstalledEngines()
+        availableVoices = feedback.getAvailableVoices()
+    }
 
     var minLenInput by remember { mutableStateOf(settings.minLen.toString()) }
     var maxLenInput by remember { mutableStateOf(settings.maxLen.toString()) }
@@ -121,9 +149,10 @@ fun SettingsTab(
         GatewayHostValidator.sanitizeAndValidate(gatewayInput) == null
 
     val defaultEngineLabel = stringResource(R.string.tts_engine_system_default)
-    val ttsSampleText = stringResource(R.string.tts_test_sample)
+    val defaultVoiceLabel = stringResource(R.string.tts_voice_system_default)
     val onboardingCardDesc = stringResource(R.string.card_onboarding_cd)
     val aboutCardDesc = stringResource(R.string.card_about_cd)
+    val effectiveAutoGateway = activeWifiGateway.ifEmpty { GatewayHostValidator.DEFAULT_GATEWAY }
 
     LazyColumn(
         modifier = modifier
@@ -160,55 +189,120 @@ fun SettingsTab(
                         onToggle = { onSettingsChange(settings.copy(voiceAnnounce = !settings.voiceAnnounce)) }
                     )
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = stringResource(R.string.setting_tts_engine_label),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                        )
-
-                        ExposedDropdownMenuBox(
-                            expanded = engineDropdownExpanded,
-                            onExpandedChange = { engineDropdownExpanded = it }
-                        ) {
-                            val currentEngineLabel = installedEngines
-                                .find { it.packageName == settings.selectedTtsEngine }
-                                ?.label
-                                ?: if (settings.selectedTtsEngine.isEmpty()) defaultEngineLabel else settings.selectedTtsEngine
-
-                            OutlinedTextField(
-                                value = currentEngineLabel,
-                                onValueChange = {},
-                                readOnly = true,
-                                trailingIcon = {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = engineDropdownExpanded)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                                shape = RoundedCornerShape(12.dp)
+                    if (settings.voiceAnnounce) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stringResource(R.string.setting_tts_engine_label),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                             )
 
-                            ExposedDropdownMenu(
+                            ExposedDropdownMenuBox(
                                 expanded = engineDropdownExpanded,
-                                onDismissRequest = { engineDropdownExpanded = false }
+                                onExpandedChange = {
+                                    if (it) installedEngines = feedback.getInstalledEngines()
+                                    engineDropdownExpanded = it
+                                }
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text(defaultEngineLabel, fontWeight = FontWeight.Bold) },
-                                    onClick = {
-                                        engineDropdownExpanded = false
-                                        onSelectTtsEngine("", defaultEngineLabel)
-                                    }
+                                val currentEngineLabel = installedEngines
+                                    .find { it.packageName == settings.selectedTtsEngine }
+                                    ?.label
+                                    ?: if (settings.selectedTtsEngine.isEmpty()) defaultEngineLabel else settings.selectedTtsEngine
+
+                                OutlinedTextField(
+                                    value = currentEngineLabel,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = engineDropdownExpanded)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                                    shape = RoundedCornerShape(12.dp)
                                 )
-                                installedEngines.forEach { engine ->
+
+                                ExposedDropdownMenu(
+                                    expanded = engineDropdownExpanded,
+                                    onDismissRequest = { engineDropdownExpanded = false }
+                                ) {
                                     DropdownMenuItem(
-                                        text = { Text(engine.label) },
+                                        text = { Text(defaultEngineLabel, fontWeight = FontWeight.Bold) },
                                         onClick = {
                                             engineDropdownExpanded = false
-                                            onSelectTtsEngine(engine.packageName, engine.label)
+                                            onSelectTtsEngine("", defaultEngineLabel)
                                         }
                                     )
+                                    installedEngines.forEach { engine ->
+                                        DropdownMenuItem(
+                                            text = { Text(engine.label) },
+                                            onClick = {
+                                                engineDropdownExpanded = false
+                                                onSelectTtsEngine(engine.packageName, engine.label)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (availableVoices.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = stringResource(R.string.setting_tts_voice_label),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                                )
+
+                                ExposedDropdownMenuBox(
+                                    expanded = voiceDropdownExpanded,
+                                    onExpandedChange = {
+                                        if (it) availableVoices = feedback.getAvailableVoices()
+                                        voiceDropdownExpanded = it
+                                    }
+                                ) {
+                                    val currentVoiceLabel = availableVoices
+                                        .find { it.name == settings.selectedVoiceName }
+                                        ?.let { "${it.locale.displayLanguage} - ${it.name}" }
+                                        ?: defaultVoiceLabel
+
+                                    OutlinedTextField(
+                                        value = currentVoiceLabel,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceDropdownExpanded)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+
+                                    ExposedDropdownMenu(
+                                        expanded = voiceDropdownExpanded,
+                                        onDismissRequest = { voiceDropdownExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(defaultVoiceLabel, fontWeight = FontWeight.Bold) },
+                                            onClick = {
+                                                voiceDropdownExpanded = false
+                                                onSelectTtsVoice("", defaultVoiceLabel)
+                                            }
+                                        )
+                                        availableVoices.forEach { voice ->
+                                            val label = "${voice.locale.displayLanguage} (${voice.locale.language}) - ${voice.name}"
+                                            DropdownMenuItem(
+                                                text = { Text(label) },
+                                                onClick = {
+                                                    voiceDropdownExpanded = false
+                                                    onSelectTtsVoice(voice.name, label)
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -246,9 +340,7 @@ fun SettingsTab(
                     )
 
                     Button(
-                        onClick = {
-                            feedback.speak(ttsSampleText, true, settings.selectedVoiceName)
-                        },
+                        onClick = onTestVoice,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -312,6 +404,9 @@ fun SettingsTab(
                             }
                         },
                         label = { Text(stringResource(R.string.label_custom_gateway)) },
+                        placeholder = {
+                            Text(stringResource(R.string.placeholder_auto_gateway, effectiveAutoGateway))
+                        },
                         isError = isGatewayError,
                         supportingText = if (isGatewayError) {
                             { Text(stringResource(R.string.error_invalid_gateway)) }

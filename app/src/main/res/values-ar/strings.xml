@@ -18,11 +18,12 @@
     <string name="cd_close_camera">إغلاق الكاميرا والعودة</string>
     <string name="cd_zoom_macro_active">مفتاح التكبير مفعل للكروت الصغيرة انقر للتحويل إلى عادي</string>
     <string name="cd_zoom_normal_active">مفتاح التكبير مفعل للعادي انقر للتحويل إلى الكروت الصغيرة</string>
-    <string name="zoom_label_macro">2.2x مصغر</string>
+    <string name="zoom_label_macro">2.0x مصغر</string>
     <string name="zoom_label_normal">1.0x عادي</string>
     <string name="cd_torch_off">إطفاء فلاش الكاميرا</string>
     <string name="cd_torch_on">تشغيل فلاش الكاميرا</string>
     <string name="btn_instant_capture">التقاط فوري الآن</string>
+    <string name="scan_overlay_status_idle">جاهز، وجّه الكاميرا نحو الكرت</string>
 
     <string name="dialog_camera_permission_title">إذن الكاميرا غير مفعل</string>
     <string name="dialog_camera_permission_body">يتطلب المسح الضوئي المباشر إذن الكاميرا. يمكنك تفعيل الإذن من إعدادات الهاتف، أو الاستمرار بكتابة رمز الكرت يدوياً في الحقل المخصص دون أي تعطل.</string>
@@ -40,10 +41,16 @@
     <string name="cd_login_action">تسجيل الدخول في الشبكة</string>
     <string name="btn_logging_in">جارٍ تسجيل الدخول...</string>
     <string name="btn_login_network">تسجيل الدخول في الشبكة</string>
+    <string name="btn_cancel_login">إلغاء تسجيل الدخول</string>
+    <string name="cd_cancel_login">إلغاء محاولة تسجيل الدخول الجارية</string>
     <string name="btn_copy_pin">نسخ الكود</string>
 
     <string name="history_title">سجل الكروت المشحونة</string>
     <string name="btn_clear_history">مسح السجل</string>
+    <string name="dialog_clear_history_title">مسح سجل الكروت؟</string>
+    <string name="dialog_clear_history_body">سيتم حذف جميع الكروت المحفوظة (%1$d) نهائياً من هذا الجهاز.</string>
+    <string name="btn_confirm_clear">نعم، امسح الكل</string>
+    <string name="btn_cancel">إلغاء</string>
     <string name="history_empty">لا توجد كروت مشحونة في السجل حتى الآن</string>
     <string name="cd_history_item">كرت رقم %1$s، تم الشحن في %2$s</string>
     <string name="cd_copy_pin">نسخ الكود %1$s</string>
@@ -51,17 +58,19 @@
 
     <string name="settings_title">الإعدادات وإمكانية الوصول</string>
     <string name="settings_section_audio">التنبيهات الصوتية ومحرك القراءة</string>
-    <string name="setting_voice_title">الإشعارات الناطقة (TTS)</string>
-    <string name="setting_voice_subtitle">نطق حالة الكاميرا والكرت ونتيجة الدخول</string>
-    <string name="setting_voice_cd">الإشعارات الناطقة</string>
+    <string name="setting_voice_title">استخدام محرك النطق المخصص (TTS)</string>
+    <string name="setting_voice_subtitle">نطق التوجيه والنتائج عبر محرك التطبيق؛ وعند إيقافه تُمرر الإرشادات لقارئ الشاشة لمنع التعارض</string>
+    <string name="setting_voice_cd">استخدام محرك النطق المخصص</string>
     <string name="setting_tts_engine_label">اختيار محرك تحويل النص إلى كلام:</string>
+    <string name="setting_tts_voice_label">اختيار الصوت المفضل:</string>
     <string name="tts_engine_system_default">افتراضي النظام (تلقائي)</string>
+    <string name="tts_voice_system_default">الصوت الافتراضي للمحرك</string>
     <string name="btn_open_android_tts_settings">فتح إعدادات الصوت في نظام Android</string>
-    <string name="setting_radar_title">صوت رادار الكاميرا</string>
-    <string name="setting_radar_subtitle">تكتكة ناعمة كل 2.8 ثانية لعدم الإزعاج</string>
-    <string name="setting_radar_cd">صوت رادار الكاميرا</string>
+    <string name="setting_radar_title">رادار الكاميرا التفاعلي</string>
+    <string name="setting_radar_subtitle">نبض صوتي يتسارع بالاقتراب مع نغمة تثبيت عند رصد الكرت</string>
+    <string name="setting_radar_cd">رادار الكاميرا التفاعلي</string>
     <string name="btn_test_voice">تجربة الصوت</string>
-    <string name="tts_test_sample">أهلاً بك في تطبيق نِت بَاس، محرك الصوت يعمل بشكل متكامل.</string>
+    <string name="tts_test_sample">أهلاً بك في تطبيق نِت بَاس، الإرشاد الصوتي جاهز للعمل.</string>
 
     <string name="settings_section_mikrotik">إعدادات شبكة MikroTik (Hotspot)</string>
     <string name="label_connected_wifi_gateway">بوابة Wi-Fi المتصلة:</string>
@@ -69,6 +78,7 @@
     <string name="setting_auto_login_subtitle">إرسال الكود للراوتر بمجرد التقاطه</string>
     <string name="setting_auto_login_cd">الدخول التلقائي فور المسح</string>
     <string name="label_custom_gateway">عنوان بوابة الراوتر المخصصة</string>
+    <string name="placeholder_auto_gateway">تلقائي (%1$s)</string>
     <string name="error_invalid_gateway">أدخل عنوان IP أو نطاق محلي صالح (مثل 10.0.0.1 أو login.net)</string>
 
     <string name="settings_section_pin_length">معايير طول رمز الكرت</string>
@@ -100,7 +110,7 @@
     <string name="onboarding_step2_badge">الرؤية الموجهة التكيفية</string>
     <string name="onboarding_step2_title">التوجيه المكتبي الذكي</string>
     <string name="onboarding_step2_subtitle">إرشاد حركي فوري بدون تشويش أو تأخير</string>
-    <string name="onboarding_step2_desc">عند وضع كرت Wi-Fi الصغير على الطاولة، يرشدك الهاتف صوتياً بكلمات سريعة ومقتضبة تتوافق مع حركة يدك (يمين، يسار، اقترب...)، مع حماية المعالج والبطارية. وبمجرد استقرار الكرت في البؤرة الذهبية، يتم التقاط الكود ذاتياً فوراً دون لمس الشاشة.</string>
+    <string name="onboarding_step2_desc">عند وضع كرت Wi-Fi الصغير على الطاولة، يرشدك الهاتف صوتياً بكلمات سريعة ومقتضبة تتوافق مع حركة يدك (يسار، يمين، اقترب...)، مع حماية المعالج والبطارية. وعند رصد الكود تصدر نغمة تثبيت وإشعار بالثبات ثم يُلتقط الرمز تلقائياً.</string>
     <string name="onboarding_step3_title">إدارة الأذونات والبدائل</string>
     <string name="onboarding_step3_subtitle">أنت دائماً في تحكم كامل</string>
     <string name="permission_camera_granted">إذن الكاميرا مفعّل بنجاح</string>
@@ -128,4 +138,64 @@
     <string name="about_license_line">الترخيص: رخصة جنو العمومية (GNU General Public License v3.0 - GPLv3) - حر ومفتوح المصدر 100% للأبد.</string>
     <string name="btn_visit_github">زيارة مستودع المشروع على GitHub</string>
     <string name="error_no_browser">لم يتم العثور على متصفح لفتح الرابط</string>
+
+    <!-- Camera guidance & feedback cues -->
+    <string name="msg_camera_started">الكاميرا تعمل، وجّه الهاتف نحو الكرت</string>
+    <string name="msg_camera_permission_denied">تم رفض إذن الكاميرا يمكنك استخدام الإدخال اليدوي</string>
+    <string name="msg_zoom_macro">تكبير للكروت الصغيرة</string>
+    <string name="msg_zoom_normal">تكبير عادي</string>
+    <string name="msg_torch_on">تم تشغيل الفلاش</string>
+    <string name="msg_torch_off">تم إطفاء الفلاش</string>
+    <string name="msg_low_light_torch_on">الإضاءة منخفضة، تم تشغيل الفلاش</string>
+    <string name="msg_idle_timeout">تم إغلاق الكاميرا لعدم وجود كرت حفاظاً على البطارية</string>
+    <string name="msg_instant_capture_start">جارٍ الالتقاط الفوري، اثبت</string>
+    <string name="msg_instant_capture_empty">لم يتم العثور على أرقام واضحة تأكد من موضع الكرت</string>
+    <string name="msg_guide_place_card">ضع الكرت أمام الكاميرا</string>
+    <string name="msg_guide_card_detected">تم رصد الكرت</string>
+    <string name="msg_guide_card_detected_with_dir">تم رصد الكرت، %1$s</string>
+    <string name="msg_guide_hold_still">تم الرصد، قف ثابتاً</string>
+    <string name="msg_guide_hold_still_nudge">اثبت قليلاً</string>
+    <string name="msg_guide_card_lost">فُقد الكرت، وجّه الكاميرا ببطء</string>
+    <string name="msg_dir_closer">قرّب الهاتف قليلاً</string>
+    <string name="msg_dir_farther">أبعد الهاتف قليلاً</string>
+    <string name="msg_dir_left">حرّك الهاتف قليلاً لليسار</string>
+    <string name="msg_dir_right">حرّك الهاتف قليلاً لليمين</string>
+    <string name="msg_dir_forward">حرّك الهاتف للأمام</string>
+    <string name="msg_dir_backward">حرّك الهاتف للخلف</string>
+    <string name="msg_tts_switched_default">تم التبديل إلى محرك النظام الافتراضي</string>
+    <string name="msg_tts_switched_engine">تم التبديل إلى محرك %1$s</string>
+    <string name="msg_tts_switched_voice">تم اختيار صوت %1$s</string>
+    <string name="msg_copied_status">تم نسخ الرمز إلى الحافظة</string>
+    <string name="msg_copied_short">تم النسخ</string>
+
+    <!-- Capture & MikroTik Login Status -->
+    <string name="msg_captured_auto_login">تم التقاط الكود، جارٍ تسجيل الدخول في الشبكة</string>
+    <string name="msg_captured_manual_visual">تم التقاط الكود %1$s</string>
+    <string name="msg_captured_manual_spoken">تم التقاط الكود %1$s اضغط زر الدخول</string>
+    <string name="msg_pin_empty">يرجى كتابة أو مسح رمز الكرت أولاً</string>
+    <string name="msg_pin_incomplete">رمز الكرت غير مكتمل، مطلوب %1$d أرقام على الأقل</string>
+    <string name="msg_logging_in_visual">جارٍ تسجيل الدخول بالكود %1$s</string>
+    <string name="msg_logging_in_spoken">جارٍ تسجيل الدخول في الشبكة</string>
+    <string name="msg_login_cancelled">تم إلغاء تسجيل الدخول</string>
+    <string name="msg_wifi_required">أنت غير متصل بشبكة Wi-Fi! يرجى الاتصال بشبكة MikroTik أولاً</string>
+    <string name="msg_vpn_active">يرجى تعطيل الـ VPN لكي تتمكن من الوصول لصفحة الراوتر</string>
+    <string name="msg_invalid_custom_gateway">عنوان بوابة الراوتر المخصص غير صالح، يرجى التحقق منه في الإعدادات</string>
+    <string name="msg_already_connected">أنت متصل بالفعل بالشبكة</string>
+    <string name="msg_login_success_visual">تم تسجيل الدخول وتفعيل الإنترنت بنجاح! كود الكرت: %1$s</string>
+    <string name="msg_login_success_spoken">تم تسجيل الدخول وتفعيل الإنترنت بنجاح! كود الكرت: %1$s</string>
+    <string name="msg_login_rejected">الكرت غير صحيح أو تم رفضه من الراوتر</string>
+    <string name="msg_login_connection_error">تعذر الاتصال ببوابة الراوتر (%1$s)</string>
+    <string name="msg_login_failed_generic">فشل تسجيل الدخول؛ الكرت غير صحيح أو منتهي الصلاحية</string>
+
+    <!-- MikroTik Portal Errors -->
+    <string name="mikrotik_err_invalid_pin">رمز الكرت غير صحيح</string>
+    <string name="mikrotik_err_not_found">رمز الكرت غير موجود بالنظام</string>
+    <string name="mikrotik_err_already_in_use">الكرت قيد الاستخدام في جهاز آخر حالياً</string>
+    <string name="mikrotik_err_uptime_limit">انتهى وقت الكرت المتاح</string>
+    <string name="mikrotik_err_traffic_limit">انتهى رصيد بيانات الكرت بالكامل</string>
+    <string name="mikrotik_err_no_more_sessions">تم استنفاذ عدد الجلسات المسموح بها للكرت</string>
+    <string name="mikrotik_err_credit_expired">صلاحية الكرت منتهية</string>
+    <string name="mikrotik_err_generic_rejected">الراوتر رفض الكرت يرجى التأكد من الرمز</string>
+    <string name="mikrotik_err_redirect_login">الراوتر رفض الكرت وأعاد التوجيه لصفحة الدخول</string>
+    <string name="mikrotik_err_no_internet">لم يتم فتح تدفق الإنترنت</string>
 </resources>

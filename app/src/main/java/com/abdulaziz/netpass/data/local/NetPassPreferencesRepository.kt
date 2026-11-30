@@ -123,7 +123,7 @@ class NetPassPreferencesRepository(
         val (safeMin, safeMax) = VoucherValidator.normalizeBounds(rawMin, rawMax)
 
         return AppSettings(
-            gatewayIp = prefs[Keys.GATEWAY_IP] ?: "10.0.0.1",
+            gatewayIp = prefs[Keys.GATEWAY_IP] ?: "",
             autoLoginOnScan = prefs[Keys.AUTO_LOGIN_ON_SCAN] ?: true,
             voiceAnnounce = prefs[Keys.VOICE_ANNOUNCE] ?: true,
             selectedVoiceName = prefs[Keys.SELECTED_VOICE_NAME] ?: "",

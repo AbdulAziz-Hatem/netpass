@@ -6,7 +6,7 @@ data class VoucherRecord(
 )
 
 data class AppSettings(
-    val gatewayIp: String = "10.0.0.1",
+    val gatewayIp: String = "",
     val autoLoginOnScan: Boolean = true,
     val voiceAnnounce: Boolean = true,
     val selectedVoiceName: String = "",
@@ -22,4 +22,11 @@ enum class AppTab {
     SCAN,
     HISTORY,
     SETTINGS
+}
+
+enum class UiStatusSeverity {
+    NONE,
+    INFO,
+    SUCCESS,
+    ERROR
 }

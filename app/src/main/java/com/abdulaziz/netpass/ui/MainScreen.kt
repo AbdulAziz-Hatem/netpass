@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,12 +65,20 @@ fun MainScreen(
     viewModel: MainViewModel
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         viewModel.onCameraPermissionResult(isGranted)
+    }
+
+    DisposableEffect(hostView) {
+        viewModel.feedback.attachAccessibilityView(hostView)
+        onDispose {
+            viewModel.feedback.detachAccessibilityView(hostView)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -174,10 +183,14 @@ fun MainScreen(
                     zoomRatio = uiState.currentZoom,
                     instantCaptureTrigger = uiState.instantCaptureCounter,
                     radarEnabled = uiState.settings.radarSound,
+                    radarLevel = uiState.radarLevel,
+                    statusMessage = uiState.cameraOverlayStatus,
                     minLen = uiState.settings.minLen,
                     maxLen = uiState.settings.maxLen,
                     onPinDetected = viewModel::onPinDetected,
-                    onGuidanceNeeded = viewModel::onGuidanceNeeded,
+                    onGuidanceEvent = viewModel::onGuidanceEvent,
+                    onRadarLevelChanged = viewModel::onRadarLevelChanged,
+                    onLowLightDetected = viewModel::onLowLightDetected,
                     onRadarPulse = viewModel::onRadarPulse,
                     onClose = viewModel::stopScanning,
                     onToggleZoom = viewModel::toggleZoom,
@@ -190,6 +203,7 @@ fun MainScreen(
                         pinText = uiState.pinText,
                         onPinChange = viewModel::onPinChange,
                         statusText = uiState.statusText,
+                        statusSeverity = uiState.statusSeverity,
                         isLoggingIn = uiState.isLoggingIn,
                         onStartScan = {
                             val isGranted = ContextCompat.checkSelfPermission(
@@ -203,6 +217,7 @@ fun MainScreen(
                             }
                         },
                         onExecuteLogin = { pin -> viewModel.executeLogin(pin) },
+                        onCancelLogin = viewModel::cancelLogin,
                         onCopySuccess = viewModel::onCopySuccess
                     )
 
@@ -217,6 +232,8 @@ fun MainScreen(
                         settings = uiState.settings,
                         onSettingsChange = { updated -> viewModel.updateSettings { updated } },
                         onSelectTtsEngine = viewModel::selectTtsEngine,
+                        onSelectTtsVoice = viewModel::selectTtsVoice,
+                        onTestVoice = viewModel::testVoiceFeedback,
                         activeWifiGateway = uiState.activeWifiGateway,
                         feedback = viewModel.feedback,
                         onOpenAbout = viewModel::openAbout,

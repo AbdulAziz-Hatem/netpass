@@ -13,20 +13,28 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
+import java.util.concurrent.atomic.AtomicInteger
 
 class VoucherAnalyzer(
     context: Context,
     minLen: Int,
     maxLen: Int,
     private val onPinDetected: (String) -> Unit,
-    private val onGuidanceNeeded: (String) -> Unit
+    private val onGuidanceEvent: (ScanGuidanceEvent) -> Unit,
+    private val onRadarLevelChanged: (RadarLevel) -> Unit,
+    private val onLowLightDetected: () -> Unit,
+    private val onRequestFocus: () -> Unit
 ) : ImageAnalysis.Analyzer {
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private val guidanceEngine = ScanGuidanceEngine()
+
     private val isAnalyzing = AtomicBoolean(true)
     private val isInstantCaptureRequested = AtomicBoolean(false)
     private val hasDispatchedPin = AtomicBoolean(false)
+    private val isCloseRequested = AtomicBoolean(false)
+    private val isRecognizerClosed = AtomicBoolean(false)
+    private val inFlightFrames = AtomicInteger(0)
 
     @Volatile
     private var currentMinLen: Int
@@ -34,18 +42,14 @@ class VoucherAnalyzer(
     @Volatile
     private var currentMaxLen: Int
 
+    @Volatile
+    private var minFrameIntervalMs = ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS
+
+    @Volatile
     private var lastAnalyzedFrameTime = 0L
-    private var lastGuidanceTime = 0L
-    private var lastSpokenGuidance = ""
-    private var hasPromptedEmpty = false
 
-    private var lastCenterX = 0
-    private var lastCenterY = 0
-    private var stableFrameCount = 0
-
-    // ذاكرة التصويت التراكمي عبر الإطارات لترشيح الكود المؤكد
-    private var lastTopCandidate: String? = null
-    private var candidateConfidenceStreak = 0
+    @Volatile
+    private var lastRadarLevel = RadarLevel.IDLE
 
     private val mainExecutor = ContextCompat.getMainExecutor(context.applicationContext)
 
@@ -67,15 +71,14 @@ class VoucherAnalyzer(
 
     fun close() {
         stop()
-        try {
-            recognizer.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error closing ML Kit TextRecognizer", e)
+        isCloseRequested.set(true)
+        if (inFlightFrames.get() == 0) {
+            closeRecognizerSafely()
         }
     }
 
     fun triggerInstantCapture() {
-        if (!hasDispatchedPin.get()) {
+        if (!hasDispatchedPin.get() && isAnalyzing.get()) {
             isInstantCaptureRequested.set(true)
         }
     }
@@ -83,9 +86,10 @@ class VoucherAnalyzer(
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(imageProxy: ImageProxy) {
         val now = System.currentTimeMillis()
+        val instantRequested = isInstantCaptureRequested.get()
 
-        if (!isAnalyzing.get() || hasDispatchedPin.get() ||
-            (now - lastAnalyzedFrameTime < 95 && !isInstantCaptureRequested.get())
+        if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get() ||
+            (!instantRequested && now - lastAnalyzedFrameTime < minFrameIntervalMs)
         ) {
             imageProxy.close()
             return
@@ -98,54 +102,118 @@ class VoucherAnalyzer(
             return
         }
 
+        val averageLuma = computeAverageLuma(imageProxy)
         val rotation = imageProxy.imageInfo.rotationDegrees
-        val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
         val frameWidth = if (rotation == 90 || rotation == 270) imageProxy.height else imageProxy.width
         val frameHeight = if (rotation == 90 || rotation == 270) imageProxy.width else imageProxy.height
 
-        recognizer.process(inputImage)
-            .addOnSuccessListener { visionText ->
-                if (!isAnalyzing.get() || hasDispatchedPin.get()) return@addOnSuccessListener
+        val inputImage = try {
+            InputImage.fromMediaImage(mediaImage, rotation)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed creating InputImage", e)
+            imageProxy.close()
+            return
+        }
 
-                val candidate = extractBestVoucherPin(visionText, frameWidth, frameHeight)
+        inFlightFrames.incrementAndGet()
+        if (isCloseRequested.get() || !isAnalyzing.get()) {
+            inFlightFrames.decrementAndGet()
+            imageProxy.close()
+            if (isCloseRequested.get() && inFlightFrames.get() == 0) {
+                closeRecognizerSafely()
+            }
+            return
+        }
 
-                if (isInstantCaptureRequested.getAndSet(false)) {
-                    if (candidate != null) {
-                        dispatchFinalPin(candidate)
-                    } else {
+        try {
+            recognizer.process(inputImage)
+                .addOnSuccessListener { visionText ->
+                    if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get()) {
+                        return@addOnSuccessListener
+                    }
+
+                    val isInstant = isInstantCaptureRequested.getAndSet(false)
+                    val bestCandidate = extractBestCandidate(visionText, frameWidth, frameHeight)
+                    val fallbackAnchor = selectFallbackAnchorBox(visionText)
+                    val frameNow = System.currentTimeMillis()
+
+                    val decision = synchronized(guidanceEngine) {
+                        guidanceEngine.onFrame(
+                            FrameAnalysisInput(
+                                nowMs = frameNow,
+                                frameWidth = frameWidth,
+                                frameHeight = frameHeight,
+                                hasAnyText = visionText.textBlocks.isNotEmpty(),
+                                averageLuma = averageLuma,
+                                bestCandidate = bestCandidate,
+                                fallbackAnchorBox = fallbackAnchor,
+                                isInstantCapture = isInstant
+                            )
+                        )
+                    }
+
+                    minFrameIntervalMs = decision.nextMinFrameIntervalMs
+
+                    if (decision.radarLevel != lastRadarLevel) {
+                        lastRadarLevel = decision.radarLevel
                         mainExecutor.execute {
-                            onGuidanceNeeded("لم يتم العثور على أرقام واضحة تأكد من موضع الكرت")
+                            if (isAnalyzing.get() && !hasDispatchedPin.get()) {
+                                onRadarLevelChanged(decision.radarLevel)
+                            }
                         }
                     }
-                    return@addOnSuccessListener
-                }
 
-                val isSweetSpot = checkSweetSpotAndGuide(visionText, frameWidth, frameHeight, now)
-
-                // استقرار الكود عبر إطارين إلى ثلاثة متتالية يحسم الالتقاط بدون تردد
-                if (candidate != null) {
-                    if (candidate == lastTopCandidate) {
-                        candidateConfidenceStreak++
-                    } else {
-                        lastTopCandidate = candidate
-                        candidateConfidenceStreak = 1
+                    if (decision.shouldTriggerLowLightTorch) {
+                        mainExecutor.execute {
+                            if (isAnalyzing.get() && !hasDispatchedPin.get()) {
+                                onLowLightDetected()
+                            }
+                        }
                     }
 
-                    if (isSweetSpot && candidateConfidenceStreak >= 2) {
-                        dispatchFinalPin(candidate)
-                    } else if (candidateConfidenceStreak >= 3) {
-                        dispatchFinalPin(candidate)
+                    if (decision.shouldRequestOnDemandFocus) {
+                        mainExecutor.execute {
+                            if (isAnalyzing.get() && !hasDispatchedPin.get()) {
+                                onRequestFocus()
+                            }
+                        }
                     }
-                } else {
-                    candidateConfidenceStreak = 0
+
+                    if (decision.capturedPin != null) {
+                        dispatchFinalPin(decision.capturedPin)
+                        return@addOnSuccessListener
+                    }
+
+                    if (decision.shouldPauseForIdleTimeout) {
+                        isAnalyzing.set(false)
+                    }
+
+                    decision.guidanceEvent?.let { event ->
+                        mainExecutor.execute {
+                            if (!hasDispatchedPin.get() &&
+                                (isAnalyzing.get() || event == ScanGuidanceEvent.IdleTimeout)
+                            ) {
+                                onGuidanceEvent(event)
+                            }
+                        }
+                    }
                 }
+                .addOnFailureListener { e ->
+                    Log.w(TAG, "ML Kit frame analysis failed", e)
+                }
+                .addOnCompleteListener {
+                    imageProxy.close()
+                    if (inFlightFrames.decrementAndGet() == 0 && isCloseRequested.get()) {
+                        closeRecognizerSafely()
+                    }
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "Synchronous failure starting ML Kit processing", e)
+            imageProxy.close()
+            if (inFlightFrames.decrementAndGet() == 0 && isCloseRequested.get()) {
+                closeRecognizerSafely()
             }
-            .addOnFailureListener { e ->
-                Log.e(TAG, "خطأ في تحليل إطار الكاميرا", e)
-            }
-            .addOnCompleteListener {
-                imageProxy.close()
-            }
+        }
     }
 
     private fun dispatchFinalPin(pin: String) {
@@ -157,91 +225,31 @@ class VoucherAnalyzer(
         }
     }
 
-    private fun checkSweetSpotAndGuide(
-        visionText: Text,
-        frameWidth: Int,
-        frameHeight: Int,
-        now: Long
-    ): Boolean {
-        if (visionText.textBlocks.isEmpty()) {
-            stableFrameCount = 0
-            if (!hasPromptedEmpty && now - lastGuidanceTime > 2500) {
-                hasPromptedEmpty = true
-                lastGuidanceTime = now
-                mainExecutor.execute { onGuidanceNeeded("ضع الكرت أمام الكاميرا") }
-            }
-            return false
-        }
-
-        hasPromptedEmpty = false
-        val mainBlock = visionText.textBlocks.maxByOrNull { it.boundingBox?.height() ?: 0 }
-        val box = mainBlock?.boundingBox ?: return false
-
-        val centerX = box.centerX()
-        val centerY = box.centerY()
-        val boxWidth = box.width()
-        val boxHeight = box.height()
-
-        val deltaX = abs(centerX - lastCenterX)
-        val deltaY = abs(centerY - lastCenterY)
-        lastCenterX = centerX
-        lastCenterY = centerY
-
-        if (deltaX < (frameWidth * 0.05) && deltaY < (frameHeight * 0.05)) {
-            stableFrameCount++
-        } else {
-            stableFrameCount = 0
-        }
-
-        val isCenteredX = centerX in (frameWidth * 0.25).toInt()..(frameWidth * 0.75).toInt()
-        val isCenteredY = centerY in (frameHeight * 0.20).toInt()..(frameHeight * 0.80).toInt()
-        val isGoodScale = boxHeight >= 18 && boxWidth in (frameWidth * 0.12).toInt()..(frameWidth * 0.90).toInt()
-
-        if (isCenteredX && isCenteredY && isGoodScale && stableFrameCount >= 2) {
-            return true
-        }
-
-        val currentCue = when {
-            boxHeight < 18 || boxWidth < (frameWidth * 0.12) -> "قرّب الهاتف من الكرت"
-            boxWidth > (frameWidth * 0.90) -> "أبعد الهاتف قليلاً عن الكرت"
-            centerX < (frameWidth * 0.28) -> "حرّك الهاتف قليلاً لليمين"
-            centerX > (frameWidth * 0.72) -> "حرّك الهاتف قليلاً لليسار"
-            centerY < (frameHeight * 0.25) -> "حرّك الهاتف للأمام"
-            centerY > (frameHeight * 0.75) -> "حرّك الهاتف للخلف"
-            else -> null
-        }
-
-        if (currentCue != null) {
-            val isDirectionChanged = (currentCue != lastSpokenGuidance)
-            val isCadenceElapsed = (now - lastGuidanceTime >= 1600)
-
-            if (isDirectionChanged || isCadenceElapsed) {
-                lastSpokenGuidance = currentCue
-                lastGuidanceTime = now
-                mainExecutor.execute {
-                    if (isAnalyzing.get() && !hasDispatchedPin.get()) {
-                        onGuidanceNeeded(currentCue)
-                    }
-                }
+    private fun closeRecognizerSafely() {
+        if (isRecognizerClosed.compareAndSet(false, true)) {
+            try {
+                recognizer.close()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error closing ML Kit TextRecognizer", e)
             }
         }
-
-        return false
     }
 
-    private fun extractBestVoucherPin(visionText: Text, frameWidth: Int, frameHeight: Int): String? {
+    private fun extractBestCandidate(
+        visionText: Text,
+        frameWidth: Int,
+        frameHeight: Int
+    ): CandidateObservation? {
         val min = currentMinLen
         val max = currentMaxLen
-        val scoredCandidates = mutableListOf<Pair<String, Int>>()
+        var best: CandidateObservation? = null
 
         for (block in visionText.textBlocks) {
             val blockText = block.text
             for (line in block.lines) {
-                val box = line.boundingBox
-                val height = box?.height() ?: 0
-                val centerX = box?.centerX() ?: 0
-                val centerY = box?.centerY() ?: 0
-
+                val rect = line.boundingBox ?: continue
+                val centerX = rect.centerX()
+                val centerY = rect.centerY()
                 val isCenterX = centerX in (frameWidth * 0.25).toInt()..(frameWidth * 0.75).toInt()
                 val isCenterY = centerY in (frameHeight * 0.20).toInt()..(frameHeight * 0.80).toInt()
 
@@ -256,19 +264,65 @@ class VoucherAnalyzer(
                         candidate = candidate,
                         lineText = line.text,
                         blockText = blockText,
-                        lineHeight = height,
+                        lineHeight = rect.height(),
                         isCenteredX = isCenterX,
                         isCenteredY = isCenterY
                     )
-                    scoredCandidates.add(candidate to score)
+                    if (score > 0 && (best == null || score > best.score)) {
+                        best = CandidateObservation(
+                            pin = candidate,
+                            box = BoundingBox(rect.left, rect.top, rect.right, rect.bottom),
+                            score = score
+                        )
+                    }
                 }
             }
         }
 
-        return scoredCandidates
-            .filter { it.second > 0 }
-            .maxByOrNull { it.second }
-            ?.first
+        return best
+    }
+
+    private fun selectFallbackAnchorBox(visionText: Text): BoundingBox? {
+        val preferredBlock = visionText.textBlocks
+            .filter { it.boundingBox != null }
+            .maxByOrNull { block ->
+                val text = block.text
+                val digitCount = VoucherValidator.normalizeToAsciiDigits(text).length
+                val hasDigitsBonus = if (digitCount >= 4) 1000 + digitCount * 10 else 0
+                hasDigitsBonus + (block.boundingBox?.height() ?: 0)
+            }
+        val rect = preferredBlock?.boundingBox ?: return null
+        return BoundingBox(rect.left, rect.top, rect.right, rect.bottom)
+    }
+
+    private fun computeAverageLuma(imageProxy: ImageProxy): Int? {
+        val plane = imageProxy.planes.firstOrNull() ?: return null
+        val buffer = plane.buffer.duplicate()
+        val width = imageProxy.width
+        val height = imageProxy.height
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+        if (width <= 0 || height <= 0 || rowStride <= 0 || pixelStride <= 0) return null
+
+        var sum = 0L
+        var count = 0
+        val stepY = (height / 12).coerceAtLeast(8)
+        val stepX = (width / 12).coerceAtLeast(8)
+        var y = 0
+        while (y < height) {
+            val rowOffset = y * rowStride
+            var x = 0
+            while (x < width) {
+                val idx = rowOffset + x * pixelStride
+                if (idx in 0 until buffer.limit()) {
+                    sum += (buffer.get(idx).toInt() and 0xFF)
+                    count++
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (count > 0) (sum / count).toInt() else null
     }
 
     companion object {

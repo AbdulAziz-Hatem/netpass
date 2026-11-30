@@ -3,26 +3,37 @@ package com.abdulaziz.netpass.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.abdulaziz.netpass.R
+import com.abdulaziz.netpass.camera.MoveDirection
+import com.abdulaziz.netpass.camera.RadarLevel
+import com.abdulaziz.netpass.camera.ScanGuidanceEvent
 import com.abdulaziz.netpass.data.local.PreferencesRepository
 import com.abdulaziz.netpass.di.AppContainer
+import com.abdulaziz.netpass.domain.StringResolver
 import com.abdulaziz.netpass.domain.VoucherValidator
 import com.abdulaziz.netpass.feedback.FeedbackController
+import com.abdulaziz.netpass.feedback.SpeechPriority
 import com.abdulaziz.netpass.model.AppSettings
 import com.abdulaziz.netpass.model.AppTab
+import com.abdulaziz.netpass.model.UiStatusSeverity
 import com.abdulaziz.netpass.network.HotspotAuthClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class MainViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val authClient: HotspotAuthClient,
     feedbackFactory: (String) -> FeedbackController,
+    private val stringResolver: StringResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
@@ -33,6 +44,8 @@ class MainViewModel(
 
     private var hasAppliedInitialRoute = false
     private var lastAppliedEngine: String? = null
+    private var lastAppliedVoiceEnabled: Boolean? = null
+    private var loginJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -45,6 +58,10 @@ class MainViewModel(
                 if (lastAppliedEngine != settings.selectedTtsEngine) {
                     lastAppliedEngine = settings.selectedTtsEngine
                     feedback.setEngine(settings.selectedTtsEngine)
+                }
+                if (lastAppliedVoiceEnabled != settings.voiceAnnounce) {
+                    lastAppliedVoiceEnabled = settings.voiceAnnounce
+                    feedback.setTtsEnabled(settings.voiceAnnounce)
                 }
 
                 _uiState.update { current ->
@@ -82,11 +99,25 @@ class MainViewModel(
     }
 
     fun openOnboarding() {
-        _uiState.update { it.copy(destination = AppDestination.Welcome, isScanning = false, torchEnabled = false) }
+        _uiState.update {
+            it.copy(
+                destination = AppDestination.Welcome,
+                isScanning = false,
+                torchEnabled = false,
+                cameraOverlayStatus = ""
+            )
+        }
     }
 
     fun openAbout() {
-        _uiState.update { it.copy(destination = AppDestination.About, isScanning = false, torchEnabled = false) }
+        _uiState.update {
+            it.copy(
+                destination = AppDestination.About,
+                isScanning = false,
+                torchEnabled = false,
+                cameraOverlayStatus = ""
+            )
+        }
     }
 
     fun closeAbout() {
@@ -113,13 +144,24 @@ class MainViewModel(
     fun selectTtsEngine(packageName: String, label: String) {
         lastAppliedEngine = packageName
         feedback.setEngine(packageName)
-        updateSettings { it.copy(selectedTtsEngine = packageName) }
+        updateSettings { it.copy(selectedTtsEngine = packageName, selectedVoiceName = "") }
         val announcement = if (packageName.isEmpty()) {
-            "تم التبديل إلى محرك النظام الافتراضي"
+            stringResolver.get(R.string.msg_tts_switched_default)
         } else {
-            "تم التبديل إلى محرك $label"
+            stringResolver.get(R.string.msg_tts_switched_engine, label)
         }
-        feedback.speak(announcement, true)
+        announceFeedback(announcement, priority = SpeechPriority.CRITICAL_FLUSH)
+    }
+
+    fun selectTtsVoice(voiceName: String, displayLabel: String) {
+        updateSettings { it.copy(selectedVoiceName = voiceName) }
+        val announcement = stringResolver.get(R.string.msg_tts_switched_voice, displayLabel)
+        announceFeedback(announcement, priority = SpeechPriority.CRITICAL_FLUSH)
+    }
+
+    fun testVoiceFeedback() {
+        val sample = stringResolver.get(R.string.tts_test_sample)
+        announceFeedback(sample, priority = SpeechPriority.CRITICAL_FLUSH)
     }
 
     fun resetDefaults() {
@@ -134,13 +176,31 @@ class MainViewModel(
     }
 
     fun startScanning() {
-        _uiState.update { it.copy(isScanning = true, torchEnabled = true) }
-        announceFeedback("الكاميرا تعمل وجّه الهاتف نحو الكرت")
+        _uiState.update {
+            it.copy(
+                isScanning = true,
+                torchEnabled = false,
+                userManuallyDisabledTorch = false,
+                radarLevel = RadarLevel.IDLE,
+                cameraOverlayStatus = stringResolver.get(R.string.scan_overlay_status_idle)
+            )
+        }
+        announceFeedback(
+            spokenMessage = stringResolver.get(R.string.msg_camera_started),
+            priority = SpeechPriority.CRITICAL_FLUSH
+        )
     }
 
     fun stopScanning() {
         if (_uiState.value.isScanning || _uiState.value.torchEnabled) {
-            _uiState.update { it.copy(isScanning = false, torchEnabled = false) }
+            _uiState.update {
+                it.copy(
+                    isScanning = false,
+                    torchEnabled = false,
+                    radarLevel = RadarLevel.IDLE,
+                    cameraOverlayStatus = ""
+                )
+            }
         }
     }
 
@@ -148,7 +208,10 @@ class MainViewModel(
         if (isGranted) {
             startScanning()
         } else {
-            announceFeedback("تم رفض إذن الكاميرا يمكنك استخدام الإدخال اليدوي")
+            announceFeedback(
+                spokenMessage = stringResolver.get(R.string.msg_camera_permission_denied),
+                priority = SpeechPriority.CRITICAL_FLUSH
+            )
             _uiState.update { it.copy(showPermissionRationaleDialog = true) }
         }
     }
@@ -158,28 +221,132 @@ class MainViewModel(
     }
 
     fun toggleTorch() {
-        _uiState.update { it.copy(torchEnabled = !it.torchEnabled) }
+        val nextTorchState = !_uiState.value.torchEnabled
+        _uiState.update {
+            it.copy(
+                torchEnabled = nextTorchState,
+                userManuallyDisabledTorch = !nextTorchState
+            )
+        }
+        val msg = stringResolver.get(
+            if (nextTorchState) R.string.msg_torch_on else R.string.msg_torch_off
+        )
+        updateCameraStatusAndAnnounce(msg, SpeechPriority.LOCK_INTERRUPT)
+    }
+
+    fun onLowLightDetected() {
+        val state = _uiState.value
+        if (!state.isScanning || state.torchEnabled || state.userManuallyDisabledTorch) return
+        _uiState.update { it.copy(torchEnabled = true) }
+        updateCameraStatusAndAnnounce(
+            message = stringResolver.get(R.string.msg_low_light_torch_on),
+            priority = SpeechPriority.LOCK_INTERRUPT
+        )
     }
 
     fun toggleZoom() {
-        val newZoom = if (_uiState.value.currentZoom >= 2.0f) 1.0f else 2.2f
+        val newZoom = if (_uiState.value.currentZoom >= 1.8f) 1.0f else 2.0f
         _uiState.update { it.copy(currentZoom = newZoom) }
-        val zoomMsg = if (newZoom >= 2.0f) "تكبير للكروت الصغيرة" else "تكبير عادي"
-        announceFeedback(zoomMsg)
+        val zoomMsg = stringResolver.get(
+            if (newZoom >= 1.8f) R.string.msg_zoom_macro else R.string.msg_zoom_normal
+        )
+        updateCameraStatusAndAnnounce(zoomMsg, SpeechPriority.LOCK_INTERRUPT)
     }
 
     fun requestInstantCapture() {
         _uiState.update { it.copy(instantCaptureCounter = it.instantCaptureCounter + 1) }
         feedback.vibrateFound()
-        announceFeedback("جار الالتقاط الفوري")
+        updateCameraStatusAndAnnounce(
+            message = stringResolver.get(R.string.msg_instant_capture_start),
+            priority = SpeechPriority.LOCK_INTERRUPT
+        )
     }
 
-    fun onGuidanceNeeded(message: String) {
-        announceFeedback(message)
+    fun onRadarLevelChanged(level: RadarLevel) {
+        if (_uiState.value.isScanning) {
+            _uiState.update { it.copy(radarLevel = level) }
+        }
     }
 
-    fun onRadarPulse() {
-        feedback.playRadarTick()
+    fun onGuidanceEvent(event: ScanGuidanceEvent) {
+        if (!_uiState.value.isScanning && event != ScanGuidanceEvent.IdleTimeout) return
+
+        when (event) {
+            ScanGuidanceEvent.SearchingIdle -> {
+                updateCameraStatusAndAnnounce(
+                    message = stringResolver.get(R.string.msg_guide_place_card),
+                    priority = SpeechPriority.DIRECTIONAL_REPLACE
+                )
+            }
+
+            is ScanGuidanceEvent.CardDetected -> {
+                val msg = if (event.direction != null) {
+                    stringResolver.get(
+                        R.string.msg_guide_card_detected_with_dir,
+                        resolveDirectionText(event.direction)
+                    )
+                } else {
+                    stringResolver.get(R.string.msg_guide_card_detected)
+                }
+                updateCameraStatusAndAnnounce(msg, SpeechPriority.DIRECTIONAL_REPLACE)
+            }
+
+            is ScanGuidanceEvent.Aligning -> {
+                updateCameraStatusAndAnnounce(
+                    message = resolveDirectionText(event.direction),
+                    priority = SpeechPriority.DIRECTIONAL_REPLACE
+                )
+            }
+
+            ScanGuidanceEvent.HoldStillLocking -> {
+                feedback.playHoldStillCue()
+                feedback.vibrateHoldStill()
+                updateCameraStatusAndAnnounce(
+                    message = stringResolver.get(R.string.msg_guide_hold_still),
+                    priority = SpeechPriority.LOCK_INTERRUPT
+                )
+            }
+
+            ScanGuidanceEvent.HoldStillNudge -> {
+                feedback.vibrateHoldStill()
+                updateCameraStatusAndAnnounce(
+                    message = stringResolver.get(R.string.msg_guide_hold_still_nudge),
+                    priority = SpeechPriority.LOCK_INTERRUPT
+                )
+            }
+
+            ScanGuidanceEvent.CardLost -> {
+                updateCameraStatusAndAnnounce(
+                    message = stringResolver.get(R.string.msg_guide_card_lost),
+                    priority = SpeechPriority.DIRECTIONAL_REPLACE
+                )
+            }
+
+            ScanGuidanceEvent.InstantCaptureEmpty -> {
+                feedback.playErrorTone()
+                updateCameraStatusAndAnnounce(
+                    message = stringResolver.get(R.string.msg_instant_capture_empty),
+                    priority = SpeechPriority.LOCK_INTERRUPT
+                )
+            }
+
+            ScanGuidanceEvent.IdleTimeout -> {
+                stopScanning()
+                feedback.playErrorTone()
+                val msg = stringResolver.get(R.string.msg_idle_timeout)
+                _uiState.update {
+                    it.copy(
+                        statusText = msg,
+                        statusSeverity = UiStatusSeverity.INFO
+                    )
+                }
+                announceFeedback(msg, priority = SpeechPriority.CRITICAL_FLUSH)
+            }
+        }
+    }
+
+    fun onRadarPulse(level: RadarLevel) {
+        feedback.playRadarTick(level)
     }
 
     fun onPinDetected(detectedPin: String) {
@@ -188,17 +355,31 @@ class MainViewModel(
             it.copy(
                 pinText = detectedPin,
                 isScanning = false,
-                torchEnabled = false
+                torchEnabled = false,
+                radarLevel = RadarLevel.IDLE,
+                cameraOverlayStatus = ""
             )
         }
+        feedback.playCaptureShutter()
         feedback.vibrateFound()
 
         if (autoLogin) {
             executeLogin(detectedPin, fromAutoScan = true)
         } else {
             feedback.playSuccessChord()
-            _uiState.update { it.copy(statusText = "تم التقاط الكود $detectedPin") }
-            announceFeedback("تم التقاط الكود $detectedPin اضغط زر الدخول")
+            val isArabic = Locale.getDefault().language == "ar"
+            val spokenPin = VoucherValidator.formatPinForSpeech(detectedPin, isArabic)
+            _uiState.update {
+                it.copy(
+                    statusText = stringResolver.get(R.string.msg_captured_manual_visual, detectedPin),
+                    statusSeverity = UiStatusSeverity.SUCCESS
+                )
+            }
+            announceFeedback(
+                spokenMessage = stringResolver.get(R.string.msg_captured_manual_spoken, spokenPin),
+                priority = SpeechPriority.CRITICAL_FLUSH,
+                delayMs = 220L
+            )
         }
     }
 
@@ -209,50 +390,88 @@ class MainViewModel(
         val clean = VoucherValidator.normalizeToAsciiDigits(pinToLogin)
         if (clean.length < state.settings.minLen) {
             val alertMsg = if (clean.isEmpty()) {
-                "يرجى كتابة أو مسح رمز الكرت أولا"
+                stringResolver.get(R.string.msg_pin_empty)
             } else {
-                "رمز الكرت غير مكتمل مطلوب ${state.settings.minLen} أرقام على الأقل"
+                stringResolver.get(R.string.msg_pin_incomplete, state.settings.minLen)
             }
-            _uiState.update { it.copy(statusText = alertMsg) }
+            _uiState.update {
+                it.copy(
+                    statusText = alertMsg,
+                    statusSeverity = UiStatusSeverity.ERROR
+                )
+            }
             feedback.playErrorTone()
             feedback.vibrateError()
-            announceFeedback(alertMsg)
+            announceFeedback(alertMsg, priority = SpeechPriority.CRITICAL_FLUSH)
             return
         }
 
         val startAnnouncement = if (fromAutoScan) {
-            "تم التقاط الكود، جارٍ تسجيل الدخول في الشبكة"
+            stringResolver.get(R.string.msg_captured_auto_login)
         } else {
-            "جار تسجيل الدخول في الشبكة"
+            stringResolver.get(R.string.msg_logging_in_spoken)
         }
         _uiState.update {
             it.copy(
                 isLoggingIn = true,
-                statusText = "جار تسجيل الدخول بالكود $clean"
+                statusText = stringResolver.get(R.string.msg_logging_in_visual, clean),
+                statusSeverity = UiStatusSeverity.INFO
             )
         }
-        announceFeedback(startAnnouncement)
+        announceFeedback(
+            spokenMessage = startAnnouncement,
+            priority = SpeechPriority.CRITICAL_FLUSH,
+            delayMs = if (fromAutoScan) 200L else 0L
+        )
 
         val gatewayIp = state.settings.gatewayIp
-        viewModelScope.launch {
-            val result = authClient.login(clean, gatewayIp)
-            _uiState.update {
-                it.copy(
-                    isLoggingIn = false,
-                    statusText = result.message
-                )
-            }
+        loginJob = viewModelScope.launch {
+            try {
+                val result = authClient.login(clean, gatewayIp)
+                _uiState.update {
+                    it.copy(
+                        isLoggingIn = false,
+                        statusText = result.message,
+                        statusSeverity = if (result.success) UiStatusSeverity.SUCCESS else UiStatusSeverity.ERROR
+                    )
+                }
 
-            if (result.success) {
-                feedback.playSuccessChord()
-                feedback.vibrateSuccess()
-                announceFeedback(result.message)
-                preferencesRepository.addVoucherToHistory(clean)
-            } else {
-                feedback.playErrorTone()
-                feedback.vibrateError()
-                announceFeedback(result.message)
+                if (result.success) {
+                    feedback.playSuccessChord()
+                    feedback.vibrateSuccess()
+                    announceFeedback(
+                        spokenMessage = result.spokenMessage,
+                        priority = SpeechPriority.CRITICAL_FLUSH,
+                        delayMs = 220L
+                    )
+                    preferencesRepository.addVoucherToHistory(clean)
+                } else {
+                    feedback.playErrorTone()
+                    feedback.vibrateError()
+                    announceFeedback(
+                        spokenMessage = result.spokenMessage,
+                        priority = SpeechPriority.CRITICAL_FLUSH,
+                        delayMs = 180L
+                    )
+                }
+            } catch (_: CancellationException) {
+                val cancelledMsg = stringResolver.get(R.string.msg_login_cancelled)
+                _uiState.update {
+                    it.copy(
+                        isLoggingIn = false,
+                        statusText = cancelledMsg,
+                        statusSeverity = UiStatusSeverity.INFO
+                    )
+                }
+                announceFeedback(cancelledMsg, priority = SpeechPriority.CRITICAL_FLUSH)
             }
+        }
+    }
+
+    fun cancelLogin() {
+        if (_uiState.value.isLoggingIn) {
+            loginJob?.cancel()
+            loginJob = null
         }
     }
 
@@ -273,8 +492,16 @@ class MainViewModel(
     }
 
     fun onCopySuccess() {
-        _uiState.update { it.copy(statusText = "تم نسخ الرمز إلى الحافظة") }
-        announceFeedback("تم النسخ")
+        _uiState.update {
+            it.copy(
+                statusText = stringResolver.get(R.string.msg_copied_status),
+                statusSeverity = UiStatusSeverity.SUCCESS
+            )
+        }
+        announceFeedback(
+            spokenMessage = stringResolver.get(R.string.msg_copied_short),
+            priority = SpeechPriority.CRITICAL_FLUSH
+        )
     }
 
     fun handleBackPress(): Boolean {
@@ -299,17 +526,41 @@ class MainViewModel(
         }
     }
 
-    fun announceFeedback(message: String) {
+    fun announceFeedback(
+        spokenMessage: String,
+        priority: SpeechPriority = SpeechPriority.CRITICAL_FLUSH,
+        delayMs: Long = 0L
+    ) {
         val settings = _uiState.value.settings
-        if (settings.voiceAnnounce) {
-            feedback.speak(message, true, settings.selectedVoiceName)
-        } else {
-            feedback.showToast(message)
+        feedback.speak(
+            text = spokenMessage,
+            enabled = settings.voiceAnnounce,
+            voiceName = settings.selectedVoiceName,
+            priority = priority,
+            delayMs = delayMs
+        )
+    }
+
+    private fun updateCameraStatusAndAnnounce(message: String, priority: SpeechPriority) {
+        _uiState.update { it.copy(cameraOverlayStatus = message) }
+        announceFeedback(message, priority = priority)
+    }
+
+    private fun resolveDirectionText(direction: MoveDirection): String {
+        val resId = when (direction) {
+            MoveDirection.CLOSER -> R.string.msg_dir_closer
+            MoveDirection.FARTHER -> R.string.msg_dir_farther
+            MoveDirection.LEFT -> R.string.msg_dir_left
+            MoveDirection.RIGHT -> R.string.msg_dir_right
+            MoveDirection.FORWARD -> R.string.msg_dir_forward
+            MoveDirection.BACKWARD -> R.string.msg_dir_backward
         }
+        return stringResolver.get(resId)
     }
 
     override fun onCleared() {
         super.onCleared()
+        loginJob?.cancel()
         feedback.release()
     }
 
@@ -324,7 +575,8 @@ class MainViewModel(
                     return MainViewModel(
                         preferencesRepository = container.preferencesRepository,
                         authClient = container.authClient,
-                        feedbackFactory = container::createFeedbackController
+                        feedbackFactory = container::createFeedbackController,
+                        stringResolver = container.stringResolver
                     ) as T
                 }
             }
