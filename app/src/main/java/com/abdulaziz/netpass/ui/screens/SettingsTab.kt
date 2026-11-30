@@ -10,8 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,7 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -503,7 +502,6 @@ private val PIN_LENGTH_PRESETS = listOf(
     PinLengthPreset(min = 7, max = 14, labelRes = R.string.preset_pin_auto)
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PinLengthSettingsCard(
     settings: AppSettings,
@@ -554,38 +552,59 @@ private fun PinLengthSettingsCard(
                 modifier = Modifier.semantics { heading() }
             )
 
-            FlowRow(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PIN_LENGTH_PRESETS.forEach { preset ->
-                    val isSelected = settings.minLen == preset.min && settings.maxLen == preset.max
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            val minText = preset.min.toString()
-                            val maxText = preset.max.toString()
-                            minLenInput = minText
-                            maxLenInput = maxText
-                            commitRangeIfValid(minText, maxText)
-                        },
-                        label = { Text(stringResource(preset.labelRes)) },
-                        leadingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                PIN_LENGTH_PRESETS.chunked(2).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val isSelected = settings.minLen == preset.min && settings.maxLen == preset.max
+                            val onPresetClick = {
+                                val minText = preset.min.toString()
+                                val maxText = preset.max.toString()
+                                minLenInput = minText
+                                maxLenInput = maxText
+                                commitRangeIfValid(minText, maxText)
                             }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .minimumInteractiveComponentSize()
-                    )
+                            val btnModifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .semantics { selected = isSelected }
+                            val btnShape = RoundedCornerShape(12.dp)
+
+                            if (isSelected) {
+                                FilledTonalButton(
+                                    onClick = onPresetClick,
+                                    modifier = btnModifier,
+                                    shape = btnShape
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(preset.labelRes),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onPresetClick,
+                                    modifier = btnModifier,
+                                    shape = btnShape
+                                ) {
+                                    Text(text = stringResource(preset.labelRes))
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -146,156 +146,16 @@ class VoucherAnalyzer(
         try {
             recognizer.process(inputImage)
                 .addOnSuccessListener(analysisWorkerExecutor) { visionText ->
-                    if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get()) {
-                        releaseFrame()
-                        return@addOnSuccessListener
-                    }
-
-                    val isInstant = isInstantCaptureRequested.getAndSet(false)
-                    val pass1Lines = buildObservedLines(
+                    processPass1Success(
                         visionText = visionText,
                         imageProxy = imageProxy,
+                        mediaFormat = mediaFormat,
                         rotation = rotation,
-                        crop = null,
-                        fullUprightW = frameWidth,
-                        fullUprightH = frameHeight
-                    )
-                    val pass1Eval = CardLayoutScorer.scoreFrame(
-                        lines = pass1Lines,
                         frameWidth = frameWidth,
                         frameHeight = frameHeight,
-                        minLen = currentMinLen,
-                        maxLen = currentMaxLen
+                        averageLuma = averageLuma,
+                        releaseFrame = ::releaseFrame
                     )
-                    val pass1FallbackAnchor = pass1Eval.fallbackAnchor ?: selectFallbackAnchorBox(visionText)
-
-                    val shouldRunPass2 = pass1Eval.bestCandidate == null &&
-                        !pass1Eval.hasClippedHeroCandidate &&
-                        (isInstant || (visionText.textBlocks.isNotEmpty() &&
-                            isAnchorNearCenter(pass1FallbackAnchor, frameWidth, frameHeight))) &&
-                        mediaFormat == ImageFormat.YUV_420_888
-
-                    if (shouldRunPass2 && !isRecognizerClosed.get()) {
-                        val anchorCenterX = pass1FallbackAnchor?.let { (it.left + it.right) / 2 }
-                        val anchorCenterY = pass1FallbackAnchor?.let { (it.top + it.bottom) / 2 }
-                        val crop = RoiCropper.cropCentralRoiToNv21(
-                            imageProxy = imageProxy,
-                            rotationDegrees = rotation,
-                            uprightCenterX = anchorCenterX,
-                            uprightCenterY = anchorCenterY
-                        )
-                        if (crop != null) {
-                            val roiInputImage = try {
-                                InputImage.fromByteArray(
-                                    crop.nv21Bytes,
-                                    crop.width,
-                                    crop.height,
-                                    rotation,
-                                    InputImage.IMAGE_FORMAT_NV21
-                                )
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Failed creating ROI InputImage", e)
-                                null
-                            }
-
-                            if (roiInputImage != null &&
-                                isAnalyzing.get() &&
-                                !hasDispatchedPin.get() &&
-                                !isCloseRequested.get()
-                            ) {
-                                try {
-                                    recognizer.process(roiInputImage)
-                                        .addOnSuccessListener(analysisWorkerExecutor) { roiVisionText ->
-                                            try {
-                                                if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get()) {
-                                                    return@addOnSuccessListener
-                                                }
-                                                val roiLines = buildObservedLines(
-                                                    visionText = roiVisionText,
-                                                    imageProxy = imageProxy,
-                                                    rotation = rotation,
-                                                    crop = crop,
-                                                    fullUprightW = frameWidth,
-                                                    fullUprightH = frameHeight
-                                                )
-                                                val pass2Eval = if (roiLines.isNotEmpty()) {
-                                                    CardLayoutScorer.scoreFrame(
-                                                        lines = roiLines,
-                                                        frameWidth = frameWidth,
-                                                        frameHeight = frameHeight,
-                                                        minLen = currentMinLen,
-                                                        maxLen = currentMaxLen
-                                                    )
-                                                } else {
-                                                    null
-                                                }
-                                                val finalEval = selectBetterEvaluation(pass1Eval, pass2Eval)
-                                                val finalHasAnyText = visionText.textBlocks.isNotEmpty() ||
-                                                    roiVisionText.textBlocks.isNotEmpty()
-                                                val finalFallback = finalEval.fallbackAnchor
-                                                    ?: pass1FallbackAnchor
-                                                    ?: selectFallbackAnchorBox(
-                                                        visionText = roiVisionText,
-                                                        crop = crop,
-                                                        rotation = rotation,
-                                                        fullUprightW = frameWidth,
-                                                        fullUprightH = frameHeight
-                                                    )
-                                                handleEvaluationResult(
-                                                    evaluation = finalEval,
-                                                    fallbackAnchor = finalFallback,
-                                                    hasAnyText = finalHasAnyText,
-                                                    frameWidth = frameWidth,
-                                                    frameHeight = frameHeight,
-                                                    averageLuma = averageLuma,
-                                                    isInstant = isInstant
-                                                )
-                                            } finally {
-                                                releaseFrame()
-                                            }
-                                        }
-                                        .addOnFailureListener(analysisWorkerExecutor) { e ->
-                                            Log.w(TAG, "ML Kit Pass 2 ROI analysis failed", e)
-                                            try {
-                                                if (isAnalyzing.get() && !hasDispatchedPin.get() && !isCloseRequested.get()) {
-                                                    handleEvaluationResult(
-                                                        evaluation = pass1Eval,
-                                                        fallbackAnchor = pass1FallbackAnchor,
-                                                        hasAnyText = visionText.textBlocks.isNotEmpty(),
-                                                        frameWidth = frameWidth,
-                                                        frameHeight = frameHeight,
-                                                        averageLuma = averageLuma,
-                                                        isInstant = isInstant
-                                                    )
-                                                }
-                                            } finally {
-                                                releaseFrame()
-                                            }
-                                        }
-                                        .addOnCanceledListener(analysisWorkerExecutor) {
-                                            releaseFrame()
-                                        }
-                                    return@addOnSuccessListener
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "Synchronous failure starting ML Kit Pass 2", e)
-                                }
-                            }
-                        }
-                    }
-
-                    try {
-                        handleEvaluationResult(
-                            evaluation = pass1Eval,
-                            fallbackAnchor = pass1FallbackAnchor,
-                            hasAnyText = visionText.textBlocks.isNotEmpty(),
-                            frameWidth = frameWidth,
-                            frameHeight = frameHeight,
-                            averageLuma = averageLuma,
-                            isInstant = isInstant
-                        )
-                    } finally {
-                        releaseFrame()
-                    }
                 }
                 .addOnFailureListener(analysisWorkerExecutor) { e ->
                     Log.w(TAG, "ML Kit frame analysis failed", e)
@@ -307,6 +167,193 @@ class VoucherAnalyzer(
         } catch (e: Exception) {
             Log.w(TAG, "Synchronous failure starting ML Kit processing", e)
             releaseFrame()
+        }
+    }
+
+    private fun processPass1Success(
+        visionText: Text,
+        imageProxy: ImageProxy,
+        mediaFormat: Int,
+        rotation: Int,
+        frameWidth: Int,
+        frameHeight: Int,
+        averageLuma: Int?,
+        releaseFrame: () -> Unit
+    ) {
+        if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get()) {
+            releaseFrame()
+            return
+        }
+
+        val isInstant = isInstantCaptureRequested.getAndSet(false)
+        val pass1Lines = buildObservedLines(
+            visionText = visionText,
+            imageProxy = imageProxy,
+            rotation = rotation,
+            crop = null,
+            fullUprightW = frameWidth,
+            fullUprightH = frameHeight
+        )
+        val pass1Eval = CardLayoutScorer.scoreFrame(
+            lines = pass1Lines,
+            frameWidth = frameWidth,
+            frameHeight = frameHeight,
+            minLen = currentMinLen,
+            maxLen = currentMaxLen
+        )
+        val pass1FallbackAnchor = pass1Eval.fallbackAnchor ?: selectFallbackAnchorBox(visionText)
+
+        val shouldRunPass2 = pass1Eval.bestCandidate == null &&
+            !pass1Eval.hasClippedHeroCandidate &&
+            (isInstant || (visionText.textBlocks.isNotEmpty() &&
+                isAnchorNearCenter(pass1FallbackAnchor, frameWidth, frameHeight))) &&
+            mediaFormat == ImageFormat.YUV_420_888
+
+        if (shouldRunPass2 && !isRecognizerClosed.get()) {
+            val startedPass2 = tryStartPass2(
+                imageProxy = imageProxy,
+                pass1VisionText = visionText,
+                pass1Eval = pass1Eval,
+                pass1FallbackAnchor = pass1FallbackAnchor,
+                rotation = rotation,
+                frameWidth = frameWidth,
+                frameHeight = frameHeight,
+                averageLuma = averageLuma,
+                isInstant = isInstant,
+                releaseFrame = releaseFrame
+            )
+            if (startedPass2) return
+        }
+
+        try {
+            handleEvaluationResult(
+                evaluation = pass1Eval,
+                fallbackAnchor = pass1FallbackAnchor,
+                hasAnyText = visionText.textBlocks.isNotEmpty(),
+                frameWidth = frameWidth,
+                frameHeight = frameHeight,
+                averageLuma = averageLuma,
+                isInstant = isInstant
+            )
+        } finally {
+            releaseFrame()
+        }
+    }
+
+    private fun tryStartPass2(
+        imageProxy: ImageProxy,
+        pass1VisionText: Text,
+        pass1Eval: CardScanEvaluation,
+        pass1FallbackAnchor: CardBox?,
+        rotation: Int,
+        frameWidth: Int,
+        frameHeight: Int,
+        averageLuma: Int?,
+        isInstant: Boolean,
+        releaseFrame: () -> Unit
+    ): Boolean {
+        val anchorCenterX = pass1FallbackAnchor?.let { (it.left + it.right) / 2 }
+        val anchorCenterY = pass1FallbackAnchor?.let { (it.top + it.bottom) / 2 }
+        val crop = RoiCropper.cropCentralRoiToNv21(
+            imageProxy = imageProxy,
+            rotationDegrees = rotation,
+            uprightCenterX = anchorCenterX,
+            uprightCenterY = anchorCenterY
+        ) ?: return false
+
+        val roiInputImage = try {
+            InputImage.fromByteArray(
+                crop.nv21Bytes,
+                crop.width,
+                crop.height,
+                rotation,
+                InputImage.IMAGE_FORMAT_NV21
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed creating ROI InputImage", e)
+            return false
+        }
+
+        if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get()) {
+            return false
+        }
+
+        return try {
+            recognizer.process(roiInputImage)
+                .addOnSuccessListener(analysisWorkerExecutor) { roiVisionText ->
+                    try {
+                        if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get()) {
+                            return@addOnSuccessListener
+                        }
+                        val roiLines = buildObservedLines(
+                            visionText = roiVisionText,
+                            imageProxy = imageProxy,
+                            rotation = rotation,
+                            crop = crop,
+                            fullUprightW = frameWidth,
+                            fullUprightH = frameHeight
+                        )
+                        val pass2Eval = if (roiLines.isNotEmpty()) {
+                            CardLayoutScorer.scoreFrame(
+                                lines = roiLines,
+                                frameWidth = frameWidth,
+                                frameHeight = frameHeight,
+                                minLen = currentMinLen,
+                                maxLen = currentMaxLen
+                            )
+                        } else {
+                            null
+                        }
+                        val finalEval = selectBetterEvaluation(pass1Eval, pass2Eval)
+                        val finalHasAnyText = pass1VisionText.textBlocks.isNotEmpty() ||
+                            roiVisionText.textBlocks.isNotEmpty()
+                        val finalFallback = finalEval.fallbackAnchor
+                            ?: pass1FallbackAnchor
+                            ?: selectFallbackAnchorBox(
+                                visionText = roiVisionText,
+                                crop = crop,
+                                rotation = rotation,
+                                fullUprightW = frameWidth,
+                                fullUprightH = frameHeight
+                            )
+                        handleEvaluationResult(
+                            evaluation = finalEval,
+                            fallbackAnchor = finalFallback,
+                            hasAnyText = finalHasAnyText,
+                            frameWidth = frameWidth,
+                            frameHeight = frameHeight,
+                            averageLuma = averageLuma,
+                            isInstant = isInstant
+                        )
+                    } finally {
+                        releaseFrame()
+                    }
+                }
+                .addOnFailureListener(analysisWorkerExecutor) { e ->
+                    Log.w(TAG, "ML Kit Pass 2 ROI analysis failed", e)
+                    try {
+                        if (isAnalyzing.get() && !hasDispatchedPin.get() && !isCloseRequested.get()) {
+                            handleEvaluationResult(
+                                evaluation = pass1Eval,
+                                fallbackAnchor = pass1FallbackAnchor,
+                                hasAnyText = pass1VisionText.textBlocks.isNotEmpty(),
+                                frameWidth = frameWidth,
+                                frameHeight = frameHeight,
+                                averageLuma = averageLuma,
+                                isInstant = isInstant
+                            )
+                        }
+                    } finally {
+                        releaseFrame()
+                    }
+                }
+                .addOnCanceledListener(analysisWorkerExecutor) {
+                    releaseFrame()
+                }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Synchronous failure starting ML Kit Pass 2", e)
+            false
         }
     }
 

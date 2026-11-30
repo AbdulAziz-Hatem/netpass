@@ -342,13 +342,13 @@ class ScanGuidanceEngineTest {
             val fullUprightW = if (isSwapped) sensorH else sensorW
             val fullUprightH = if (isSwapped) sensorW else sensorH
 
-            val sensorCrop = RoiCropper.computeSensorCropRect(
+            val rawCrop = RoiCropper.computeSensorCropRect(
                 sensorWidth = sensorW,
                 sensorHeight = sensorH,
                 rotationDegrees = rotation
             )
-            assertNotNull("Sensor crop null for rotation=$rotation", sensorCrop)
-            sensorCrop!!
+            assertNotNull("Sensor crop null for rotation=$rotation", rawCrop)
+            val sensorCrop = requireNotNull(rawCrop)
 
             val cropW = sensorCrop.right - sensorCrop.left
             val cropH = sensorCrop.bottom - sensorCrop.top
@@ -402,7 +402,7 @@ class ScanGuidanceEngineTest {
             (90 + (idx % 81)).toByte()
         }
 
-        val result = RoiCropper.upscaleAndStretchCroppedY(
+        val rawResult = RoiCropper.upscaleAndStretchCroppedY(
             croppedY = srcY,
             sensorCropLeft = 20,
             sensorCropTop = 10,
@@ -410,8 +410,8 @@ class ScanGuidanceEngineTest {
             sensorCropHeight = cropH,
             upscaleFactor = 1.5f
         )
-        assertNotNull(result)
-        result!!
+        assertNotNull(rawResult)
+        val result = requireNotNull(rawResult)
 
         assertEquals(150, result.width)
         assertEquals(120, result.height)

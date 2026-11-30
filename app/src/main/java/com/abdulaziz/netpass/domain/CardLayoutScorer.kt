@@ -520,10 +520,10 @@ object CardLayoutScorer {
             val digits = VoucherValidator.normalizeToAsciiDigits(line.text)
             unclipped && !VoucherValidator.isLikelyDenomination(digits)
         }
-        val chosen = nonDenomUnclipped.minByOrNull(::distanceSqToCenter)
+        val chosen = nonDenomUnclipped.minByOrNull { distanceSqToCenter(it) }
             ?: digitLines.filter { !checkEdgeClip || !isLineEdgeClipped(it, frameWidth) }
-                .minByOrNull(::distanceSqToCenter)
-            ?: digitLines.minByOrNull(::distanceSqToCenter)
+                .minByOrNull { distanceSqToCenter(it) }
+            ?: digitLines.minByOrNull { distanceSqToCenter(it) }
             ?: return null
 
         return CardBox(chosen.left, chosen.top, chosen.right, chosen.bottom)
