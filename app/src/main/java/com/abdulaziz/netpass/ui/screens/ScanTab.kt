@@ -96,7 +96,7 @@ fun ScanTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(26.dp))
-                    .clickable(onClick = onStartScan)
+                    .clickable(enabled = !isLoggingIn, onClick = onStartScan)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                     },
@@ -196,7 +196,18 @@ fun ScanTab(
                             .minimumInteractiveComponentSize(),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = if (isLoggingIn) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            disabledContentColor = if (isLoggingIn) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     ) {
                         if (isLoggingIn) {

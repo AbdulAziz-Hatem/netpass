@@ -3,6 +3,7 @@ package com.abdulaziz.netpass.feedback
 import android.speech.tts.Voice
 import android.view.View
 import com.abdulaziz.netpass.camera.RadarLevel
+import kotlinx.coroutines.flow.StateFlow
 
 data class TtsEngineItem(val packageName: String, val label: String)
 
@@ -13,6 +14,7 @@ enum class SpeechPriority {
 }
 
 interface FeedbackController {
+    val availableVoicesFlow: StateFlow<List<Voice>>
     fun setEngine(pkg: String)
     fun setTtsEnabled(enabled: Boolean)
     fun attachAccessibilityView(view: View)

@@ -366,6 +366,12 @@ class VoucherValidationTest {
             emptyList<String>(),
             VoucherValidator.extractCandidatesFromLine("Barcode: 40757312 SN: 99887766", minLen = 4, maxLen = 16)
         )
+        assertEquals(
+            emptyList<String>(),
+            VoucherValidator.extractCandidatesFromLine("SN: 12345O78 Barcode: 40757B12", minLen = 4, maxLen = 16)
+        )
+        assertTrue(VoucherValidator.isLikelySerialToken("SN: 12345O78", "12345078"))
+        assertEquals(-999, VoucherValidator.evaluateCandidateScore("12345078", "SN: 12345O78", "SN: 12345O78", 60, true, true))
     }
 
     @Test

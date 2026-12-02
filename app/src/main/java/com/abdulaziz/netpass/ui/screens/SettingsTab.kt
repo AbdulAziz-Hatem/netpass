@@ -49,6 +49,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,14 +102,14 @@ fun SettingsTab(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var installedEngines by remember { mutableStateOf(feedback.getInstalledEngines()) }
-    var availableVoices by remember { mutableStateOf(feedback.getAvailableVoices()) }
+    val availableVoices by feedback.availableVoicesFlow.collectAsState()
     var resetGeneration by remember { mutableStateOf(0) }
 
     DisposableEffect(lifecycleOwner, feedback) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 installedEngines = feedback.getInstalledEngines()
-                availableVoices = feedback.getAvailableVoices()
+                feedback.getAvailableVoices()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -119,7 +120,7 @@ fun SettingsTab(
 
     LaunchedEffect(settings.selectedTtsEngine, settings.voiceAnnounce) {
         installedEngines = feedback.getInstalledEngines()
-        availableVoices = feedback.getAvailableVoices()
+        feedback.getAvailableVoices()
     }
 
     LazyColumn(
@@ -143,7 +144,7 @@ fun SettingsTab(
                 installedEngines = installedEngines,
                 availableVoices = availableVoices,
                 onRefreshEngines = { installedEngines = feedback.getInstalledEngines() },
-                onRefreshVoices = { availableVoices = feedback.getAvailableVoices() },
+                onRefreshVoices = { feedback.getAvailableVoices() },
                 onUpdateSettings = onUpdateSettings,
                 onSelectTtsEngine = onSelectTtsEngine,
                 onSelectTtsVoice = onSelectTtsVoice,
@@ -191,8 +192,8 @@ fun SettingsTab(
                 subtitle = stringResource(R.string.card_about_subtitle),
                 icon = Icons.Default.Info,
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f),
-                iconTint = MaterialTheme.colorScheme.secondary,
+                iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                 trailingIconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                 onClick = onOpenAbout
             )
@@ -316,7 +317,7 @@ private fun AudioSettingsCard(
                     ) {
                         val currentVoiceLabel = availableVoices
                             .find { it.name == settings.selectedVoiceName }
-                            ?.let { "${it.locale.displayLanguage} - ${it.name}" }
+                            ?.let { formatVoiceLabel(it) }
                             ?: defaultVoiceLabel
 
                         OutlinedTextField(
@@ -345,7 +346,7 @@ private fun AudioSettingsCard(
                                 }
                             )
                             availableVoices.forEach { voice ->
-                                val label = "${voice.locale.displayLanguage} (${voice.locale.language}) - ${voice.name}"
+                                val label = formatVoiceLabel(voice)
                                 DropdownMenuItem(
                                     text = { Text(label) },
                                     onClick = {
@@ -729,6 +730,10 @@ private fun SettingsQuickLinkCard(
             )
         }
     }
+}
+
+private fun formatVoiceLabel(voice: Voice): String {
+    return "${voice.locale.displayLanguage} (${voice.locale.language}) - ${voice.name}"
 }
 
 private fun openAndroidTtsSettings(context: Context) {

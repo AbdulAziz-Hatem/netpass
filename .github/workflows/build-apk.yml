@@ -52,9 +52,11 @@ jobs:
           ./gradlew testDebugUnitTest --stacktrace
 
       - name: Decode Release Keystore
+        env:
+          KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
         run: |
           mkdir -p app
-          echo "${{ secrets.KEYSTORE_FILE }}" | base64 --decode > app/release.jks
+          printf '%s' "$KEYSTORE_FILE" | base64 --decode > app/release.jks
 
       - name: Build Signed Offline APKs via Gradle
         env:

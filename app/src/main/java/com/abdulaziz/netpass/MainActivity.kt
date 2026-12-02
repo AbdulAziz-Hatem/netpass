@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -51,6 +52,9 @@ class MainActivity : ComponentActivity() {
 
             NetPassTheme(darkTheme = darkTheme) {
                 if (uiState.destination == AppDestination.Welcome) {
+                    BackHandler(enabled = !uiState.settings.isFirstLaunch) {
+                        viewModel.handleBackPress()
+                    }
                     WelcomeScreen(
                         onGetStarted = viewModel::completeOnboarding
                     )

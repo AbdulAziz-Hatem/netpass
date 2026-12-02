@@ -19,6 +19,9 @@ import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import com.abdulaziz.netpass.camera.RadarLevel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -57,6 +60,8 @@ class FeedbackManager(
     @Volatile
     private var accessibilityViewRef: WeakReference<View>? = null
     private val utteranceCounter = AtomicInteger(0)
+    private val _availableVoicesFlow = MutableStateFlow<List<Voice>>(emptyList())
+    override val availableVoicesFlow: StateFlow<List<Voice>> = _availableVoicesFlow.asStateFlow()
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -134,6 +139,7 @@ class FeedbackManager(
         isTtsReady = false
         pendingInitialSpeak = null
         activeUtteranceId = null
+        _availableVoicesFlow.value = emptyList()
         abandonDuckFocus()
         val current = tts
         tts = null
@@ -158,6 +164,7 @@ class FeedbackManager(
             }
             engine.language = targetLocale
             isTtsReady = true
+            _availableVoicesFlow.value = queryAvailableVoices(engine)
             pendingInitialSpeak?.let { (text, voiceName, priority) ->
                 pendingInitialSpeak = null
                 dispatchSpeechInternal(text, useAppTts = true, voiceName = voiceName, priority = priority)
@@ -399,8 +406,14 @@ class FeedbackManager(
     }
 
     override fun getAvailableVoices(): List<Voice> {
+        val voices = if (isTtsReady) queryAvailableVoices(tts) else emptyList()
+        _availableVoicesFlow.value = voices
+        return voices
+    }
+
+    private fun queryAvailableVoices(engine: TextToSpeech?): List<Voice> {
         return try {
-            tts?.voices
+            engine?.voices
                 ?.filter { it.locale.language.startsWith("ar") || it.locale.language.startsWith("en") }
                 ?.sortedBy { it.name }
                 ?: emptyList()

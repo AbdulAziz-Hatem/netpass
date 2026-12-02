@@ -189,11 +189,13 @@ class MainViewModel(
     }
 
     fun startScanning() {
+        if (_uiState.value.isLoggingIn) return
         _uiState.update {
             it.copy(
                 isScanning = true,
                 torchEnabled = false,
                 userManuallyDisabledTorch = false,
+                currentZoom = 1.0f,
                 radarLevel = RadarLevel.IDLE,
                 cameraOverlayStatus = stringResolver.get(R.string.scan_overlay_status_idle)
             )
@@ -205,11 +207,13 @@ class MainViewModel(
     }
 
     fun stopScanning() {
-        if (_uiState.value.isScanning || _uiState.value.torchEnabled) {
+        val state = _uiState.value
+        if (state.isScanning || state.torchEnabled || state.currentZoom != 1.0f) {
             _uiState.update {
                 it.copy(
                     isScanning = false,
                     torchEnabled = false,
+                    currentZoom = 1.0f,
                     radarLevel = RadarLevel.IDLE,
                     cameraOverlayStatus = ""
                 )
@@ -330,12 +334,26 @@ class MainViewModel(
     }
 
     fun onPinDetected(detectedPin: String) {
-        val autoLogin = _uiState.value.settings.autoLoginOnScan
+        val state = _uiState.value
+        val autoLogin = state.settings.autoLoginOnScan
+        if (autoLogin && state.isLoggingIn) {
+            _uiState.update {
+                it.copy(
+                    isScanning = false,
+                    torchEnabled = false,
+                    currentZoom = 1.0f,
+                    radarLevel = RadarLevel.IDLE,
+                    cameraOverlayStatus = ""
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
                 pinText = detectedPin,
                 isScanning = false,
                 torchEnabled = false,
+                currentZoom = 1.0f,
                 radarLevel = RadarLevel.IDLE,
                 cameraOverlayStatus = ""
             )
@@ -462,6 +480,11 @@ class MainViewModel(
     }
 
     fun reLoginFromHistory(pin: String) {
+        if (_uiState.value.isLoggingIn) {
+            loginJob?.cancel()
+            loginJob = null
+            _uiState.update { it.copy(isLoggingIn = false) }
+        }
         _uiState.update {
             it.copy(
                 pinText = pin,
@@ -495,6 +518,11 @@ class MainViewModel(
         return when {
             state.destination == AppDestination.About -> {
                 closeAbout()
+                true
+            }
+
+            state.destination == AppDestination.Welcome && !state.settings.isFirstLaunch -> {
+                _uiState.update { it.copy(destination = AppDestination.Main) }
                 true
             }
 

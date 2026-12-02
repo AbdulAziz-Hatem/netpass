@@ -27,6 +27,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -409,6 +410,44 @@ class MainViewModelTest {
         assertEquals("OK", vm.uiState.value.statusText)
     }
 
+    @Test
+    fun replayedOnboardingBack_returnsToMain_andStopScanningResetsZoom() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
+        val vm = MainViewModel(repo, FakeHotspotAuthClient(), { FakeFeedbackController() }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        vm.startScanning()
+        vm.toggleZoom()
+        assertEquals(2.0f, vm.uiState.value.currentZoom)
+        vm.stopScanning()
+        assertEquals(1.0f, vm.uiState.value.currentZoom)
+
+        vm.openOnboarding()
+        assertEquals(AppDestination.Welcome, vm.uiState.value.destination)
+        assertTrue(vm.uiState.value.canHandleBack)
+        assertTrue(vm.handleBackPress())
+        assertEquals(AppDestination.Main, vm.uiState.value.destination)
+    }
+
+    @Test
+    fun reLoginFromHistory_cancelsInFlightLoginAndStartsNewLogin() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
+        val auth = FakeHotspotAuthClient(delayMs = 500L, nextLoginResult = LoginResult(true, "OK", "OK_SPOKEN"))
+        val vm = MainViewModel(repo, auth, { FakeFeedbackController() }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        vm.executeLogin("11112222")
+        advanceTimeBy(100)
+        assertTrue(vm.uiState.value.isLoggingIn)
+
+        vm.reLoginFromHistory("99998888")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isLoggingIn)
+        assertEquals("99998888", vm.uiState.value.pinText)
+        assertEquals(listOf("99998888" to ""), auth.loginCalls)
+    }
+
     private class FakePreferencesRepository(
         initialSettings: AppSettings = AppSettings(),
         initialHistory: List<VoucherRecord> = emptyList()
@@ -487,6 +526,8 @@ class MainViewModelTest {
         var lastSpeakDelayMs: Long? = null
         var released = false
         val spokenMessages = mutableListOf<String>()
+
+        override val availableVoicesFlow: StateFlow<List<Voice>> = MutableStateFlow(emptyList())
 
         override fun setEngine(pkg: String) {}
         override fun setTtsEnabled(enabled: Boolean) { ttsEnabledState = enabled }

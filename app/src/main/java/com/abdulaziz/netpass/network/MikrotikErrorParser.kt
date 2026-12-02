@@ -4,6 +4,7 @@ import com.abdulaziz.netpass.R
 import com.abdulaziz.netpass.domain.StringResolver
 import java.nio.charset.Charset
 import java.security.MessageDigest
+import java.util.Locale
 
 enum class MikrotikErrorType(val isTerminalForVoucher: Boolean) {
     INVALID_CREDENTIALS(isTerminalForVoucher = false),
@@ -71,7 +72,7 @@ object MikrotikErrorParser {
     }
 
     fun extractErrorType(html: String): MikrotikErrorType? {
-        val lower = html.lowercase()
+        val lower = html.lowercase(Locale.ROOT)
         return when {
             lower.contains("invalid username or password") ||
                 lower.contains("invalid username") ||

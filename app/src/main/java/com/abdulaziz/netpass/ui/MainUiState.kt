@@ -34,6 +34,7 @@ data class MainUiState(
 ) {
     val canHandleBack: Boolean
         get() = destination == AppDestination.About ||
+            (destination == AppDestination.Welcome && !settings.isFirstLaunch) ||
             isScanning ||
             (destination == AppDestination.Main && currentTab != AppTab.SCAN)
 }

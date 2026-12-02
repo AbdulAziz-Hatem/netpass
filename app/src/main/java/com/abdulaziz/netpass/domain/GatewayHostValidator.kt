@@ -1,5 +1,7 @@
 package com.abdulaziz.netpass.domain
 
+import java.util.Locale
+
 object GatewayHostValidator {
 
     const val DEFAULT_GATEWAY = "10.0.0.1"
@@ -32,7 +34,7 @@ object GatewayHostValidator {
             portPart = null
         }
 
-        val normalizedHost = hostPart.lowercase()
+        val normalizedHost = hostPart.lowercase(Locale.ROOT)
         if (!isValidIpv4(normalizedHost) && !isValidHostname(normalizedHost)) {
             return null
         }

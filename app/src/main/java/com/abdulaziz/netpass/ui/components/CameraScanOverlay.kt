@@ -120,16 +120,22 @@ fun CameraScanOverlay(
                     .fillMaxWidth(0.90f)
                     .height(115.dp)
                     .border(2.5.dp, frameBorderColor, RoundedCornerShape(18.dp))
-                    .background(Color.Black.copy(alpha = 0.25f), RoundedCornerShape(18.dp)),
+                    .background(Color.Black.copy(alpha = 0.15f), RoundedCornerShape(18.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = stringResource(R.string.camera_frame_hint),
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
+                Surface(
+                    color = Color.Black.copy(alpha = 0.80f),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.clearAndSetSemantics {}
-                )
+                ) {
+                    Text(
+                        text = stringResource(R.string.camera_frame_hint),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 
@@ -151,14 +157,14 @@ fun CameraScanOverlay(
                     modifier = Modifier
                         .size(48.dp)
                         .minimumInteractiveComponentSize()
-                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                        .background(Color.Black.copy(alpha = 0.80f), CircleShape)
                         .semantics { contentDescription = closeDesc }
                 ) {
                     Icon(Icons.Default.Close, contentDescription = null, tint = Color.White)
                 }
 
                 Surface(
-                    color = Color.Black.copy(alpha = 0.65f),
+                    color = Color.Black.copy(alpha = 0.80f),
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -200,7 +206,7 @@ fun CameraScanOverlay(
                         .size(48.dp)
                         .minimumInteractiveComponentSize()
                         .background(
-                            if (torchEnabled) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.6f),
+                            if (torchEnabled) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.80f),
                             CircleShape
                         )
                         .semantics { contentDescription = torchDesc }
@@ -218,7 +224,7 @@ fun CameraScanOverlay(
                     color = if (radarLevel == RadarLevel.LOCKING) {
                         EmeraldGreenAccessible
                     } else {
-                        Color.Black.copy(alpha = 0.72f)
+                        Color.Black.copy(alpha = 0.80f)
                     },
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.clearAndSetSemantics {}

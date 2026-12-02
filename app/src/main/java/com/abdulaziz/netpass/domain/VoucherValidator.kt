@@ -1,5 +1,7 @@
 package com.abdulaziz.netpass.domain
 
+import java.util.Locale
+
 object VoucherValidator {
 
     const val MIN_ALLOWED_LENGTH = 4
@@ -132,8 +134,14 @@ object VoucherValidator {
         if (cleanCandidate.length <= 6 && cleanCandidate.startsWith("00")) return true
 
         val normalizedLine = convertEasternDigitsPreservingText(lineText)
-        return SERIAL_LABEL_PREFIX_REGEX.findAll(normalizedLine).any { match ->
-            matchesSeparatedDigitsAt(normalizedLine, match.range.last + 1, cleanCandidate)
+        val repairedLine = repairMixedDigitTokens(stripBorderArtifacts(normalizedLine))
+        return hasSerialMatch(normalizedLine, cleanCandidate) ||
+            (repairedLine != normalizedLine && hasSerialMatch(repairedLine, cleanCandidate))
+    }
+
+    private fun hasSerialMatch(line: String, cleanCandidate: String): Boolean {
+        return SERIAL_LABEL_PREFIX_REGEX.findAll(line).any { match ->
+            matchesSeparatedDigitsAt(line, match.range.last + 1, cleanCandidate)
         }
     }
 
@@ -211,8 +219,8 @@ object VoucherValidator {
             score -= 260
         }
 
-        val lowerLine = lineText.lowercase()
-        val lowerBlock = blockText.lowercase()
+        val lowerLine = lineText.lowercase(Locale.ROOT)
+        val lowerBlock = blockText.lowercase(Locale.ROOT)
 
         val hasNegativeLineKeyword = NEGATIVE_CONTEXT_KEYWORDS.any { lowerLine.contains(it) }
         when {

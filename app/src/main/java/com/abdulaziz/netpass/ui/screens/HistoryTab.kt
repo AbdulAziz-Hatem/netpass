@@ -64,8 +64,9 @@ fun HistoryTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
-    val isArabic = Locale.getDefault().language == "ar"
+    val locale = Locale.getDefault()
+    val dateFormatter = remember(locale) { SimpleDateFormat("yyyy-MM-dd HH:mm", locale) }
+    val isArabic = locale.language == "ar"
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
