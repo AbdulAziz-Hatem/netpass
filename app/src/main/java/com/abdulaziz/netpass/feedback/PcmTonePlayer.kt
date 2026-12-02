@@ -21,16 +21,19 @@ import kotlin.math.sin
  * Synthesizes harmonic-rich PCM cues in memory and plays them via static [AudioTrack]s
  * serialized on a single-threaded dispatcher.
  */
-internal class PcmTonePlayer(context: Context) {
+internal class PcmTonePlayer(
+    context: Context,
+    private val isScreenReaderActive: () -> Boolean = { false }
+) {
 
-    private enum class Tone(val isHighFrequencyTick: Boolean) {
-        RADAR_IDLE(isHighFrequencyTick = true),
-        RADAR_FAR(isHighFrequencyTick = true),
-        RADAR_NEAR(isHighFrequencyTick = true),
-        HOLD_STILL(isHighFrequencyTick = false),
-        CAPTURE_SHUTTER(isHighFrequencyTick = false),
-        SUCCESS(isHighFrequencyTick = false),
-        ERROR(isHighFrequencyTick = false)
+    private enum class Tone {
+        RADAR_IDLE,
+        RADAR_FAR,
+        RADAR_NEAR,
+        HOLD_STILL,
+        CAPTURE_SHUTTER,
+        SUCCESS,
+        ERROR
     }
 
     private val audioManager =
@@ -97,8 +100,7 @@ internal class PcmTonePlayer(context: Context) {
                 val targetUsage = resolveTargetUsage()
                 val existing = tracks[index]
 
-                if (tone.isHighFrequencyTick &&
-                    existing != null &&
+                if (existing != null &&
                     existing.state == AudioTrack.STATE_INITIALIZED &&
                     trackUsages[index] == targetUsage
                 ) {
@@ -147,6 +149,7 @@ internal class PcmTonePlayer(context: Context) {
     private fun resolveTargetUsage(): Int {
         val am = audioManager ?: return AudioAttributes.USAGE_MEDIA
         val musicVolume = readStreamVolumeSafely(am, AudioManager.STREAM_MUSIC)
+        val maxMusicVolume = readStreamMaxVolumeSafely(am, AudioManager.STREAM_MUSIC)
         val accessibilityVolume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             readStreamVolumeSafely(am, AudioManager.STREAM_ACCESSIBILITY)
         } else {
@@ -154,7 +157,9 @@ internal class PcmTonePlayer(context: Context) {
         }
         return selectAudioUsage(
             musicVolume = musicVolume,
+            maxMusicVolume = maxMusicVolume,
             accessibilityVolume = accessibilityVolume,
+            isScreenReaderActive = isScreenReaderActive(),
             sdkInt = Build.VERSION.SDK_INT
         )
     }
@@ -162,6 +167,14 @@ internal class PcmTonePlayer(context: Context) {
     private fun readStreamVolumeSafely(am: AudioManager, streamType: Int): Int {
         return try {
             am.getStreamVolume(streamType)
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    private fun readStreamMaxVolumeSafely(am: AudioManager, streamType: Int): Int {
+        return try {
+            am.getStreamMaxVolume(streamType)
         } catch (_: Exception) {
             -1
         }
@@ -323,24 +336,34 @@ internal class PcmTonePlayer(context: Context) {
         private const val TAG = "PcmTonePlayer"
         private const val SAMPLE_RATE = 44100
         private const val DEFAULT_MIN_BUFFER_BYTES = (SAMPLE_RATE / 10) * 2
-        private const val PRE_ROLL_MS = 15
-        private const val POST_ROLL_MS = 15
+        private const val PRE_ROLL_MS = 65
+        private const val POST_ROLL_MS = 25
         private const val UNSET_USAGE = -1
+        private const val LOW_MEDIA_VOLUME_RATIO = 0.20f
 
         /**
          * Routes app tones through media audio so volume keys, Bluetooth, Jieshuo, and TalkBack
-         * coexist reliably, falling back to accessibility usage only when media is muted while
-         * accessibility volume is raised on API 26+.
+         * coexist reliably, falling back to accessibility usage on API 26+ when media is muted
+         * or when a screen reader is active with very low media volume while accessibility volume
+         * is raised.
          */
         internal fun selectAudioUsage(
             musicVolume: Int,
+            maxMusicVolume: Int = 15,
             accessibilityVolume: Int,
+            isScreenReaderActive: Boolean = false,
             sdkInt: Int
         ): Int {
-            return if (musicVolume == 0 &&
-                sdkInt >= Build.VERSION_CODES.O &&
-                accessibilityVolume > 0
-            ) {
+            if (sdkInt < Build.VERSION_CODES.O || accessibilityVolume <= 0) {
+                return AudioAttributes.USAGE_MEDIA
+            }
+            if (musicVolume == 0) {
+                return AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY
+            }
+            val isLowMediaVolume = maxMusicVolume > 0 &&
+                musicVolume in 1..maxMusicVolume &&
+                (musicVolume.toFloat() / maxMusicVolume.toFloat()) <= LOW_MEDIA_VOLUME_RATIO
+            return if (isScreenReaderActive && isLowMediaVolume) {
                 AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY
             } else {
                 AudioAttributes.USAGE_MEDIA

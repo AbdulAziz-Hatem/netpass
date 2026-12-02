@@ -4,9 +4,7 @@
     *;
 }
 
-# Google ML Kit Text Recognition and Common components
--keep class com.google.mlkit.vision.text.** { *; }
--keep class com.google.mlkit.common.** { *; }
+# Google ML Kit Text Recognition & GMS (rely on bundled consumer-rules.pro + ComponentRegistrar above)
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
 

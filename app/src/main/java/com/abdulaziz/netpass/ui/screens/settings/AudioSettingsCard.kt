@@ -13,9 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SettingsVoice
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
@@ -36,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -199,7 +197,7 @@ internal fun AudioSettingsCard(
                     .minimumInteractiveComponentSize(),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Icon(Icons.Default.SettingsVoice, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(painter = painterResource(R.drawable.ic_settings_voice), contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.btn_open_android_tts_settings), fontSize = 12.sp)
             }
@@ -219,7 +217,7 @@ internal fun AudioSettingsCard(
                     .minimumInteractiveComponentSize(),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Icon(painter = painterResource(R.drawable.ic_play_arrow), contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.btn_test_voice))
             }

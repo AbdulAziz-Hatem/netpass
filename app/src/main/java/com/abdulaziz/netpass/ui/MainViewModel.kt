@@ -426,6 +426,14 @@ class MainViewModel(
         loginJob = viewModelScope.launch {
             try {
                 val result = authClient.login(clean, gatewayIp)
+                if (result.success) {
+                    feedback.playSuccessChord()
+                    feedback.vibrateSuccess()
+                } else {
+                    feedback.playErrorTone()
+                    feedback.vibrateError()
+                }
+
                 _uiState.update {
                     it.copy(
                         isLoggingIn = false,
@@ -435,8 +443,6 @@ class MainViewModel(
                 }
 
                 if (result.success) {
-                    feedback.playSuccessChord()
-                    feedback.vibrateSuccess()
                     announceFeedback(
                         spokenMessage = result.spokenMessage,
                         priority = SpeechPriority.CRITICAL_FLUSH,
@@ -450,8 +456,6 @@ class MainViewModel(
                         // Non-fatal storage error: hotspot login already succeeded.
                     }
                 } else {
-                    feedback.playErrorTone()
-                    feedback.vibrateError()
                     announceFeedback(
                         spokenMessage = result.spokenMessage,
                         priority = SpeechPriority.CRITICAL_FLUSH,
@@ -468,6 +472,22 @@ class MainViewModel(
                     )
                 }
                 announceFeedback(cancelledMsg, priority = SpeechPriority.CRITICAL_FLUSH)
+            } catch (_: Exception) {
+                val failedMsg = stringResolver.get(R.string.msg_login_failed_generic)
+                feedback.playErrorTone()
+                feedback.vibrateError()
+                _uiState.update {
+                    it.copy(
+                        isLoggingIn = false,
+                        statusText = failedMsg,
+                        statusSeverity = UiStatusSeverity.ERROR
+                    )
+                }
+                announceFeedback(
+                    spokenMessage = failedMsg,
+                    priority = SpeechPriority.CRITICAL_FLUSH,
+                    delayMs = 390L
+                )
             }
         }
     }

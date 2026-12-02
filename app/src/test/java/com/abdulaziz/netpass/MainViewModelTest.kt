@@ -329,19 +329,81 @@ class MainViewModelTest {
     }
 
     @Test
-    fun pcmTonePlayer_selectAudioUsage_prefersMediaAndFallsBackToAccessibilityWhenMuted() {
+    fun pcmTonePlayer_selectAudioUsage_prefersMediaAndFallsBackToAccessibilityWhenMutedOrLowWithScreenReader() {
         assertEquals(
             AudioAttributes.USAGE_MEDIA,
-            PcmTonePlayer.selectAudioUsage(musicVolume = 8, accessibilityVolume = 8, sdkInt = Build.VERSION_CODES.TIRAMISU)
+            PcmTonePlayer.selectAudioUsage(
+                musicVolume = 8,
+                maxMusicVolume = 15,
+                accessibilityVolume = 8,
+                isScreenReaderActive = true,
+                sdkInt = Build.VERSION_CODES.TIRAMISU
+            )
         )
         assertEquals(
             AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
-            PcmTonePlayer.selectAudioUsage(musicVolume = 0, accessibilityVolume = 6, sdkInt = Build.VERSION_CODES.O)
+            PcmTonePlayer.selectAudioUsage(
+                musicVolume = 0,
+                maxMusicVolume = 15,
+                accessibilityVolume = 6,
+                isScreenReaderActive = false,
+                sdkInt = Build.VERSION_CODES.O
+            )
+        )
+        assertEquals(
+            AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
+            PcmTonePlayer.selectAudioUsage(
+                musicVolume = 2,
+                maxMusicVolume = 15,
+                accessibilityVolume = 9,
+                isScreenReaderActive = true,
+                sdkInt = Build.VERSION_CODES.TIRAMISU
+            )
         )
         assertEquals(
             AudioAttributes.USAGE_MEDIA,
-            PcmTonePlayer.selectAudioUsage(musicVolume = 0, accessibilityVolume = 0, sdkInt = Build.VERSION_CODES.TIRAMISU)
+            PcmTonePlayer.selectAudioUsage(
+                musicVolume = 2,
+                maxMusicVolume = 15,
+                accessibilityVolume = 9,
+                isScreenReaderActive = false,
+                sdkInt = Build.VERSION_CODES.TIRAMISU
+            )
         )
+        assertEquals(
+            AudioAttributes.USAGE_MEDIA,
+            PcmTonePlayer.selectAudioUsage(
+                musicVolume = 0,
+                maxMusicVolume = 15,
+                accessibilityVolume = 0,
+                isScreenReaderActive = true,
+                sdkInt = Build.VERSION_CODES.TIRAMISU
+            )
+        )
+    }
+
+    @Test
+    fun executeLogin_unexpectedExceptionPlaysErrorToneAndStopsLoading() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
+        val throwingAuth = object : HotspotAuthClient {
+            override fun isWifiConnected(): Boolean = true
+            override fun isVpnActive(): Boolean = false
+            override fun getActiveGatewayIp(): String = "192.168.88.1"
+            override suspend fun login(pin: String, customGateway: String): LoginResult {
+                throw IllegalStateException("Unexpected transport failure")
+            }
+        }
+        val feedback = FakeFeedbackController()
+        val vm = MainViewModel(repo, throwingAuth, { feedback }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        vm.executeLogin("12345678")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isLoggingIn)
+        assertEquals(UiStatusSeverity.ERROR, vm.uiState.value.statusSeverity)
+        assertEquals(1, feedback.errorToneCount)
+        assertEquals(390L, feedback.lastSpeakDelayMs)
     }
 
     @Test

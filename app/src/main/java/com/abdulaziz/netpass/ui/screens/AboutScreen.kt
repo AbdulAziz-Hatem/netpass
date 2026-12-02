@@ -20,12 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,7 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -89,7 +85,7 @@ fun AboutScreen(
                             .minimumInteractiveComponentSize()
                             .semantics { contentDescription = backDesc }
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Icon(painter = painterResource(R.drawable.ic_arrow_back), contentDescription = null)
                     }
                 }
             )
@@ -112,7 +108,7 @@ fun AboutScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Wifi,
+                        painter = painterResource(R.drawable.ic_wifi),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(42.dp)
@@ -149,7 +145,7 @@ fun AboutScreen(
 
             item {
                 AboutInfoCard(
-                    icon = Icons.Default.VerifiedUser,
+                    icon = ImageVector.vectorResource(R.drawable.ic_verified_user),
                     title = stringResource(R.string.about_privacy_title),
                     bullets = listOf(
                         stringResource(R.string.about_privacy_bullet_1),
@@ -162,7 +158,7 @@ fun AboutScreen(
 
             item {
                 AboutInfoCard(
-                    icon = Icons.Default.Layers,
+                    icon = ImageVector.vectorResource(R.drawable.ic_layers),
                     title = stringResource(R.string.about_editions_title),
                     bullets = listOf(
                         stringResource(R.string.about_edition_arm64),
@@ -217,7 +213,7 @@ fun AboutScreen(
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Code,
+                                painter = painterResource(R.drawable.ic_code),
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )

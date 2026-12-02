@@ -21,14 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -117,7 +110,7 @@ fun ScanTab(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Default.CameraAlt,
+                            painter = painterResource(R.drawable.ic_camera_alt),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(38.dp)
@@ -223,7 +216,7 @@ fun ScanTab(
                                 fontSize = 16.sp
                             )
                         } else {
-                            Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(painter = painterResource(R.drawable.ic_wifi), contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 text = stringResource(R.string.btn_login_network),
@@ -242,7 +235,7 @@ fun ScanTab(
                                 .minimumInteractiveComponentSize(),
                             shape = RoundedCornerShape(16.dp)
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(painter = painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.btn_cancel_login),
@@ -264,7 +257,7 @@ fun ScanTab(
                             .minimumInteractiveComponentSize(),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(painter = painterResource(R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = stringResource(R.string.btn_copy_pin),
@@ -292,10 +285,10 @@ fun ScanTab(
                     UiStatusSeverity.ERROR -> MaterialTheme.colorScheme.onErrorContainer
                     UiStatusSeverity.INFO, UiStatusSeverity.NONE -> MaterialTheme.colorScheme.onSecondaryContainer
                 }
-                val statusIcon = when (statusSeverity) {
-                    UiStatusSeverity.SUCCESS -> Icons.Default.CheckCircle
-                    UiStatusSeverity.ERROR -> Icons.Default.Error
-                    UiStatusSeverity.INFO, UiStatusSeverity.NONE -> Icons.Default.Info
+                val statusIconRes = when (statusSeverity) {
+                    UiStatusSeverity.SUCCESS -> R.drawable.ic_check_circle
+                    UiStatusSeverity.ERROR -> R.drawable.ic_error
+                    UiStatusSeverity.INFO, UiStatusSeverity.NONE -> R.drawable.ic_info
                 }
 
                 Card(
@@ -312,7 +305,7 @@ fun ScanTab(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = statusIcon,
+                            painter = painterResource(statusIconRes),
                             contentDescription = null,
                             tint = contentColor,
                             modifier = Modifier.size(24.dp)

@@ -31,7 +31,14 @@ class FeedbackManager(
 ) : FeedbackController {
 
     private val appContext = context.applicationContext
-    private val tonePlayer = PcmTonePlayer(appContext)
+    private val accessibilityManager =
+        appContext.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+    private val audioManager =
+        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val tonePlayer = PcmTonePlayer(
+        context = appContext,
+        isScreenReaderActive = { isScreenReaderActive }
+    )
     private val hapticHelper = HapticHelper(appContext)
 
     @Volatile
@@ -63,10 +70,6 @@ class FeedbackManager(
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val accessibilityManager =
-        appContext.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-    private val audioManager =
-        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { }
 
     private val focusRequest: AudioFocusRequest? =
@@ -428,15 +431,47 @@ class FeedbackManager(
         }
     }
 
-    override fun playSuccessChord() = tonePlayer.playSuccessChord()
+    override fun playSuccessChord() {
+        prepareForOutcomeCue()
+        tonePlayer.playSuccessChord()
+    }
 
-    override fun playErrorTone() = tonePlayer.playErrorTone()
+    override fun playErrorTone() {
+        prepareForOutcomeCue()
+        tonePlayer.playErrorTone()
+    }
 
     override fun playRadarTick(level: RadarLevel) = tonePlayer.playRadarTick(level)
 
     override fun playHoldStillCue() = tonePlayer.playHoldStillCue()
 
-    override fun playCaptureShutter() = tonePlayer.playCaptureShutter()
+    override fun playCaptureShutter() {
+        prepareForOutcomeCue()
+        tonePlayer.playCaptureShutter()
+    }
+
+    private fun prepareForOutcomeCue() {
+        if (isReleased) return
+        runOnMainThread {
+            if (isReleased) return@runOnMainThread
+            pendingDirectionalRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingDirectionalRunnable = null
+            pendingSpeechRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingSpeechRunnable = null
+            pendingInitialSpeak = null
+            directionalLockoutUntilMs = SystemClock.elapsedRealtime() + OUTCOME_DIRECTIONAL_LOCKOUT_MS
+            val currentUtterance = activeUtteranceId
+            activeUtteranceId = null
+            if (currentUtterance != null) {
+                abandonDuckFocus()
+            }
+            try {
+                tts?.stop()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error stopping active TTS before outcome cue", e)
+            }
+        }
+    }
 
     override fun vibrateSuccess() = hapticHelper.vibrateSuccess()
 
@@ -461,5 +496,6 @@ class FeedbackManager(
     companion object {
         private const val TAG = "FeedbackManager"
         private const val TTS_INIT_RETRY_COOLDOWN_MS = 5000L
+        private const val OUTCOME_DIRECTIONAL_LOCKOUT_MS = 800L
     }
 }

@@ -14,12 +14,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -133,11 +128,13 @@ fun MainScreen(
                                 .semantics { contentDescription = themeToggleDescription }
                         ) {
                             Icon(
-                                imageVector = if (uiState.settings.isDarkTheme) {
-                                    Icons.Default.LightMode
-                                } else {
-                                    Icons.Default.DarkMode
-                                },
+                                painter = painterResource(
+                                    if (uiState.settings.isDarkTheme) {
+                                        R.drawable.ic_light_mode
+                                    } else {
+                                        R.drawable.ic_dark_mode
+                                    }
+                                ),
                                 contentDescription = null
                             )
                         }
@@ -158,11 +155,12 @@ fun MainScreen(
                             selected = uiState.currentTab == tab,
                             onClick = { viewModel.selectTab(tab) },
                             icon = {
-                                when (tab) {
-                                    AppTab.SCAN -> Icon(Icons.Default.CameraAlt, contentDescription = null)
-                                    AppTab.HISTORY -> Icon(Icons.Default.History, contentDescription = null)
-                                    AppTab.SETTINGS -> Icon(Icons.Default.Settings, contentDescription = null)
+                                val iconRes = when (tab) {
+                                    AppTab.SCAN -> R.drawable.ic_camera_alt
+                                    AppTab.HISTORY -> R.drawable.ic_history
+                                    AppTab.SETTINGS -> R.drawable.ic_settings
                                 }
+                                Icon(painter = painterResource(iconRes), contentDescription = null)
                             },
                             label = { Text(label, fontWeight = FontWeight.Bold) }
                         )

@@ -19,12 +19,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Camera
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -38,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -160,7 +155,7 @@ fun CameraScanOverlay(
                         .background(Color.Black.copy(alpha = 0.80f), CircleShape)
                         .semantics { contentDescription = closeDesc }
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = null, tint = Color.White)
+                    Icon(painter = painterResource(R.drawable.ic_close), contentDescription = null, tint = Color.White)
                 }
 
                 Surface(
@@ -181,7 +176,7 @@ fun CameraScanOverlay(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            Icons.Default.ZoomIn,
+                            painter = painterResource(R.drawable.ic_zoom_in),
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)
@@ -212,7 +207,7 @@ fun CameraScanOverlay(
                         .semantics { contentDescription = torchDesc }
                 ) {
                     Icon(
-                        if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                        painter = painterResource(if (torchEnabled) R.drawable.ic_flash_on else R.drawable.ic_flash_off),
                         contentDescription = null,
                         tint = if (torchEnabled) MaterialTheme.colorScheme.onPrimary else Color.White
                     )
@@ -259,7 +254,7 @@ fun CameraScanOverlay(
                     containerColor = MaterialTheme.colorScheme.primary
                 )
             ) {
-                Icon(Icons.Default.Camera, contentDescription = null, modifier = Modifier.size(24.dp))
+                Icon(painter = painterResource(R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = stringResource(R.string.btn_instant_capture),

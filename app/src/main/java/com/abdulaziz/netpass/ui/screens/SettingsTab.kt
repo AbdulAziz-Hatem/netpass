@@ -10,10 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,7 +24,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -138,7 +137,7 @@ fun SettingsTab(
             SettingsQuickLinkCard(
                 title = stringResource(R.string.card_onboarding_title),
                 subtitle = stringResource(R.string.card_onboarding_subtitle),
-                icon = Icons.Default.HelpOutline,
+                icon = ImageVector.vectorResource(R.drawable.ic_help_outline),
                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                 iconContainerColor = MaterialTheme.colorScheme.primary,
                 iconTint = MaterialTheme.colorScheme.onPrimary,
@@ -151,7 +150,7 @@ fun SettingsTab(
             SettingsQuickLinkCard(
                 title = stringResource(R.string.card_about_title),
                 subtitle = stringResource(R.string.card_about_subtitle),
-                icon = Icons.Default.Info,
+                icon = ImageVector.vectorResource(R.drawable.ic_info),
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -172,7 +171,7 @@ fun SettingsTab(
                     .minimumInteractiveComponentSize(),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(painter = painterResource(R.drawable.ic_refresh), contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.btn_reset_defaults))
             }
