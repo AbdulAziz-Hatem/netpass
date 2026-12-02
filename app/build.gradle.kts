@@ -24,8 +24,8 @@ android {
         applicationId = "com.abdulaziz.netpass"
         minSdk = 24
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.1.0-beta01"
+        versionCode = 20
+        versionName = "1.1.0-beta02"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         vectorDrawables {
