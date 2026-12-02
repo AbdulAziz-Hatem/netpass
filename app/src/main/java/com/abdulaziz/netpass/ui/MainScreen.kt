@@ -73,10 +73,16 @@ fun MainScreen(
         viewModel.onCameraPermissionResult(isGranted)
     }
 
-    DisposableEffect(hostView) {
-        viewModel.feedback.attachAccessibilityView(hostView)
+    DisposableEffect(hostView, viewModel) {
+        val announcer: (String) -> Unit = { message ->
+            if (hostView.isAttachedToWindow) {
+                @Suppress("DEPRECATION")
+                hostView.announceForAccessibility(message)
+            }
+        }
+        viewModel.feedback.registerScreenReaderAnnouncer(announcer)
         onDispose {
-            viewModel.feedback.detachAccessibilityView(hostView)
+            viewModel.feedback.unregisterScreenReaderAnnouncer(announcer)
         }
     }
 

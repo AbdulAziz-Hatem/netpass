@@ -1,6 +1,9 @@
 package com.abdulaziz.netpass
 
 import com.abdulaziz.netpass.domain.ElementSegment
+import com.abdulaziz.netpass.domain.OcrTextSanitizer
+import com.abdulaziz.netpass.domain.VoucherCandidateExtractor
+import com.abdulaziz.netpass.domain.VoucherPatternFilter
 import com.abdulaziz.netpass.domain.VoucherValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -376,11 +379,18 @@ class VoucherValidationTest {
 
     @Test
     fun voucherValidatorRegexes_avoidIcuPosixPropertyDelimiters() {
-        val regexFields = VoucherValidator::class.java.declaredFields
-            .mapNotNull { field ->
+        val holders = listOf(
+            VoucherValidator,
+            OcrTextSanitizer,
+            VoucherPatternFilter,
+            VoucherCandidateExtractor
+        )
+        val regexFields = holders.flatMap { holder ->
+            holder::class.java.declaredFields.mapNotNull { field ->
                 field.isAccessible = true
-                (field.get(VoucherValidator) as? Regex)?.let { field.name to it.pattern }
+                (field.get(holder) as? Regex)?.let { "${holder::class.java.simpleName}.${field.name}" to it.pattern }
             }
+        }
         assertTrue(regexFields.isNotEmpty())
         for ((name, pattern) in regexFields) {
             assertFalse("$name contains ICU POSIX property opener '[:'", pattern.contains("[:"))

@@ -2,8 +2,6 @@ package com.abdulaziz.netpass
 
 import android.media.AudioAttributes
 import android.os.Build
-import android.speech.tts.Voice
-import android.view.View
 import com.abdulaziz.netpass.camera.MoveDirection
 import com.abdulaziz.netpass.camera.RadarLevel
 import com.abdulaziz.netpass.camera.ScanGuidanceEvent
@@ -14,6 +12,7 @@ import com.abdulaziz.netpass.feedback.FeedbackController
 import com.abdulaziz.netpass.feedback.PcmTonePlayer
 import com.abdulaziz.netpass.feedback.SpeechPriority
 import com.abdulaziz.netpass.feedback.TtsEngineItem
+import com.abdulaziz.netpass.feedback.TtsVoiceItem
 import com.abdulaziz.netpass.model.AppSettings
 import com.abdulaziz.netpass.model.AppTab
 import com.abdulaziz.netpass.model.UiStatusSeverity
@@ -527,14 +526,14 @@ class MainViewModelTest {
         var released = false
         val spokenMessages = mutableListOf<String>()
 
-        override val availableVoicesFlow: StateFlow<List<Voice>> = MutableStateFlow(emptyList())
+        override val availableVoicesFlow: StateFlow<List<TtsVoiceItem>> = MutableStateFlow(emptyList())
 
         override fun setEngine(pkg: String) {}
         override fun setTtsEnabled(enabled: Boolean) { ttsEnabledState = enabled }
-        override fun attachAccessibilityView(view: View) {}
-        override fun detachAccessibilityView(view: View) {}
+        override fun registerScreenReaderAnnouncer(announcer: (String) -> Unit) {}
+        override fun unregisterScreenReaderAnnouncer(announcer: (String) -> Unit) {}
         override fun getInstalledEngines(): List<TtsEngineItem> = emptyList()
-        override fun getAvailableVoices(): List<Voice> = emptyList()
+        override fun getAvailableVoices(): List<TtsVoiceItem> = emptyList()
         override fun speak(
             text: String,
             enabled: Boolean,

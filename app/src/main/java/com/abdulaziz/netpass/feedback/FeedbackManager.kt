@@ -13,19 +13,17 @@ import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.speech.tts.Voice
 import android.util.Log
-import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import com.abdulaziz.netpass.camera.RadarLevel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class FeedbackManager(
     context: Context,
@@ -49,6 +47,7 @@ class FeedbackManager(
     private val isReleased: Boolean
         get() = released.get()
 
+    @Volatile
     private var ttsGeneration = 0L
     private var lastTtsInitFailureMs = 0L
     private var activeUtteranceId: String? = null
@@ -57,11 +56,10 @@ class FeedbackManager(
     private var pendingDirectionalRunnable: Runnable? = null
     private var pendingInitialSpeak: Triple<String, String, SpeechPriority>? = null
 
-    @Volatile
-    private var accessibilityViewRef: WeakReference<View>? = null
+    private val screenReaderAnnouncerRef = AtomicReference<((String) -> Unit)?>(null)
     private val utteranceCounter = AtomicInteger(0)
-    private val _availableVoicesFlow = MutableStateFlow<List<Voice>>(emptyList())
-    override val availableVoicesFlow: StateFlow<List<Voice>> = _availableVoicesFlow.asStateFlow()
+    private val _availableVoicesFlow = MutableStateFlow<List<TtsVoiceItem>>(emptyList())
+    override val availableVoicesFlow: StateFlow<List<TtsVoiceItem>> = _availableVoicesFlow.asStateFlow()
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -202,14 +200,13 @@ class FeedbackManager(
         }
     }
 
-    override fun attachAccessibilityView(view: View) {
-        accessibilityViewRef = WeakReference(view)
+    override fun registerScreenReaderAnnouncer(announcer: (String) -> Unit) {
+        if (isReleased) return
+        screenReaderAnnouncerRef.set(announcer)
     }
 
-    override fun detachAccessibilityView(view: View) {
-        if (accessibilityViewRef?.get() === view) {
-            accessibilityViewRef = null
-        }
+    override fun unregisterScreenReaderAnnouncer(announcer: (String) -> Unit) {
+        screenReaderAnnouncerRef.compareAndSet(announcer, null)
     }
 
     override fun getInstalledEngines(): List<TtsEngineItem> {
@@ -339,19 +336,11 @@ class FeedbackManager(
                 }
             }
         } else if (isScreenReaderActive) {
-            val view = accessibilityViewRef?.get()
-            if (view != null && view.isAttachedToWindow) {
-                announceViaView(view, text)
+            try {
+                screenReaderAnnouncerRef.get()?.invoke(text)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed dispatching screen-reader announcement", e)
             }
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun announceViaView(view: View, text: String) {
-        try {
-            view.announceForAccessibility(text)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed dispatching View.announceForAccessibility", e)
         }
     }
 
@@ -405,17 +394,33 @@ class FeedbackManager(
         }
     }
 
-    override fun getAvailableVoices(): List<Voice> {
-        val voices = if (isTtsReady) queryAvailableVoices(tts) else emptyList()
-        _availableVoicesFlow.value = voices
-        return voices
+    override fun getAvailableVoices(): List<TtsVoiceItem> {
+        if (isReleased) {
+            _availableVoicesFlow.value = emptyList()
+            return emptyList()
+        }
+        val expectedGeneration = ttsGeneration
+        val engine = tts
+        val voices = if (isTtsReady && engine != null) queryAvailableVoices(engine) else emptyList()
+        if (!isReleased && isTtsReady && expectedGeneration == ttsGeneration) {
+            _availableVoicesFlow.value = voices
+            return voices
+        }
+        return emptyList()
     }
 
-    private fun queryAvailableVoices(engine: TextToSpeech?): List<Voice> {
+    private fun queryAvailableVoices(engine: TextToSpeech?): List<TtsVoiceItem> {
         return try {
             engine?.voices
                 ?.filter { it.locale.language.startsWith("ar") || it.locale.language.startsWith("en") }
                 ?.sortedBy { it.name }
+                ?.map { voice ->
+                    TtsVoiceItem(
+                        name = voice.name,
+                        languageCode = voice.locale.language,
+                        displayLanguage = voice.locale.displayLanguage
+                    )
+                }
                 ?: emptyList()
         } catch (e: Exception) {
             Log.w(TAG, "Failed querying TTS voices", e)
@@ -443,7 +448,7 @@ class FeedbackManager(
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
-        accessibilityViewRef = null
+        screenReaderAnnouncerRef.set(null)
         tonePlayer.release()
         runOnMainThread {
             mainHandler.removeCallbacksAndMessages(null)

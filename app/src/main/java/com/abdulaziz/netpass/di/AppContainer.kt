@@ -3,7 +3,6 @@ package com.abdulaziz.netpass.di
 import android.content.Context
 import com.abdulaziz.netpass.data.local.NetPassPreferencesRepository
 import com.abdulaziz.netpass.data.local.PreferencesRepository
-import com.abdulaziz.netpass.domain.AndroidStringResolver
 import com.abdulaziz.netpass.domain.StringResolver
 import com.abdulaziz.netpass.feedback.FeedbackController
 import com.abdulaziz.netpass.feedback.FeedbackManager
