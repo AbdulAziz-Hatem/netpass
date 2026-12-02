@@ -144,6 +144,14 @@ class MainViewModel(
     fun selectTtsEngine(packageName: String, label: String) {
         lastAppliedEngine = packageName
         feedback.setEngine(packageName)
+        _uiState.update { current ->
+            current.copy(
+                settings = current.settings.copy(
+                    selectedTtsEngine = packageName,
+                    selectedVoiceName = ""
+                )
+            )
+        }
         updateSettings { it.copy(selectedTtsEngine = packageName, selectedVoiceName = "") }
         val announcement = if (packageName.isEmpty()) {
             stringResolver.get(R.string.msg_tts_switched_default)
@@ -154,6 +162,11 @@ class MainViewModel(
     }
 
     fun selectTtsVoice(voiceName: String, displayLabel: String) {
+        _uiState.update { current ->
+            current.copy(
+                settings = current.settings.copy(selectedVoiceName = voiceName)
+            )
+        }
         updateSettings { it.copy(selectedVoiceName = voiceName) }
         val announcement = stringResolver.get(R.string.msg_tts_switched_voice, displayLabel)
         announceFeedback(announcement, priority = SpeechPriority.CRITICAL_FLUSH)
@@ -411,7 +424,13 @@ class MainViewModel(
                         priority = SpeechPriority.CRITICAL_FLUSH,
                         delayMs = 430L
                     )
-                    preferencesRepository.addVoucherToHistory(clean)
+                    try {
+                        preferencesRepository.addVoucherToHistory(clean)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Non-fatal storage error: hotspot login already succeeded.
+                    }
                 } else {
                     feedback.playErrorTone()
                     feedback.vibrateError()

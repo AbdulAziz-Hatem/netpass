@@ -223,7 +223,7 @@ fun MainScreen(
 
                     AppTab.SETTINGS -> SettingsTab(
                         settings = uiState.settings,
-                        onSettingsChange = { updated -> viewModel.updateSettings { updated } },
+                        onUpdateSettings = viewModel::updateSettings,
                         onSelectTtsEngine = viewModel::selectTtsEngine,
                         onSelectTtsVoice = viewModel::selectTtsVoice,
                         onTestVoice = viewModel::testVoiceFeedback,

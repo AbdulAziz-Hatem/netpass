@@ -57,7 +57,7 @@ fun SettingsSwitchRow(
                     text = subtitle,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

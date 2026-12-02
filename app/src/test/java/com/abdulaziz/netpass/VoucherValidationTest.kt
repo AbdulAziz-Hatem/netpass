@@ -354,12 +354,18 @@ class VoucherValidationTest {
     @Test
     fun isLikelySerialToken_handlesSeparatorsArabicAndBoundaries() {
         assertTrue(VoucherValidator.isLikelySerialToken("SN: 40 75-73", "407573"))
+        assertTrue(VoucherValidator.isLikelySerialToken("Barcode: 40757312", "40757312"))
+        assertTrue(VoucherValidator.isLikelySerialToken("باركود: 40757312", "40757312"))
         assertTrue(VoucherValidator.isLikelySerialToken("Serial No. [407573]", "407573"))
         assertTrue(VoucherValidator.isLikelySerialToken("رقم التسلسل: 407573", "407573"))
         assertTrue(VoucherValidator.isLikelySerialToken("سيريال: 407573", "407573"))
         assertTrue(VoucherValidator.isLikelySerialToken("Item # SN: 407573", "407573"))
         assertFalse(VoucherValidator.isLikelySerialToken("S/N: 29079417", "2907941"))
         assertFalse(VoucherValidator.isLikelySerialToken("SN: 407573 PIN: 2907941", "2907941"))
+        assertEquals(
+            emptyList<String>(),
+            VoucherValidator.extractCandidatesFromLine("Barcode: 40757312 SN: 99887766", minLen = 4, maxLen = 16)
+        )
     }
 
     @Test

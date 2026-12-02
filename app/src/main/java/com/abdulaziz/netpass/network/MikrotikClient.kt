@@ -15,21 +15,30 @@ import com.abdulaziz.netpass.domain.StringResolver
 import com.abdulaziz.netpass.domain.VoucherValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.ResponseBody
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 internal data class GatewayHttpResponse(
     val code: Int,
@@ -39,9 +48,9 @@ internal data class GatewayHttpResponse(
 )
 
 internal interface GatewayHttpTransport {
-    fun get(url: String, followRedirects: Boolean): GatewayHttpResponse
-    fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse
-    fun probeGenerate204(): Boolean
+    suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse
+    suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse
+    suspend fun probeGenerate204(): Boolean
 }
 
 internal interface NetworkEnvironment {
@@ -118,25 +127,47 @@ class MikrotikGatewayClient private constructor(
                 Pair(cleanPin, cleanPin)
             )
 
+            var activeChapChallenge = preCheck.chapChallenge
+            var lastPostBody = ""
             var lastDetectedError = ""
             var lastConnectionError = ""
 
-            for ((user, pass) in payloads) {
+            for ((index, credentials) in payloads.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val (user, pass) = credentials
                 try {
+                    if (index > 0 && activeChapChallenge != null) {
+                        val inlineChap = MikrotikErrorParser.extractChapChallenge(lastPostBody)
+                        if (inlineChap != null) {
+                            activeChapChallenge = inlineChap
+                        } else {
+                            val refreshed = inspectPortalBeforeLogin(transport, targetHost)
+                            if (refreshed.alreadyLoggedIn) {
+                                val msg = strings.get(R.string.msg_already_connected)
+                                return@withContext LoginResult(success = true, message = msg, spokenMessage = msg)
+                            }
+                            if (refreshed.chapChallenge != null) {
+                                activeChapChallenge = refreshed.chapChallenge
+                            }
+                        }
+                    }
+
                     val fields = linkedMapOf("username" to user)
+                    val currentChap = activeChapChallenge
                     if (pass.isNotEmpty()) {
-                        val effectivePass = if (preCheck.chapChallenge != null) {
-                            MikrotikErrorParser.computeChapResponse(pass, preCheck.chapChallenge)
+                        val effectivePass = if (currentChap != null) {
+                            MikrotikErrorParser.computeChapResponse(pass, currentChap)
                         } else {
                             pass
                         }
                         fields["password"] = effectivePass
-                    } else if (preCheck.chapChallenge != null) {
-                        fields["password"] = MikrotikErrorParser.computeChapResponse("", preCheck.chapChallenge)
+                    } else if (currentChap != null) {
+                        fields["password"] = MikrotikErrorParser.computeChapResponse("", currentChap)
                     }
                     fields["dst"] = "http://$targetHost/status"
 
                     val postResponse = transport.postForm("http://$targetHost/login", fields)
+                    lastPostBody = postResponse.body
                     val errorType = MikrotikErrorParser.extractErrorType(postResponse.body)
                     if (errorType != null) {
                         val mappedError = MikrotikErrorParser.formatErrorMessage(errorType, strings)
@@ -153,8 +184,9 @@ class MikrotikGatewayClient private constructor(
                     }
 
                     delay(300)
+                    currentCoroutineContext().ensureActive()
                     val verifyResult = checkActualLoginStatus(transport, targetHost)
-                    if (verifyResult.success) {
+                    if (verifyResult.loggedIn) {
                         val isArabic = Locale.getDefault().language == "ar"
                         val spokenPin = VoucherValidator.formatPinForSpeech(cleanPin, isArabic)
                         return@withContext LoginResult(
@@ -162,12 +194,16 @@ class MikrotikGatewayClient private constructor(
                             message = strings.get(R.string.msg_login_success_visual, cleanPin),
                             spokenMessage = strings.get(R.string.msg_login_success_spoken, spokenPin)
                         )
-                    } else if (verifyResult.message.isNotEmpty()) {
-                        lastDetectedError = strings.get(R.string.msg_login_rejected)
+                    } else if (verifyResult.errorMessage.isNotEmpty()) {
+                        if (verifyResult.isTerminal) {
+                            return@withContext LoginResult(false, verifyResult.errorMessage)
+                        }
+                        lastDetectedError = verifyResult.errorMessage
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    lastPostBody = ""
                     Log.w(TAG, "Login attempt failed for host=$targetHost", e)
                     if (lastConnectionError.isEmpty()) {
                         lastConnectionError = strings.get(
@@ -192,7 +228,13 @@ class MikrotikGatewayClient private constructor(
         val chapChallenge: ChapChallenge? = null
     )
 
-    private fun inspectPortalBeforeLogin(
+    private data class StatusCheckResult(
+        val loggedIn: Boolean,
+        val errorMessage: String = "",
+        val isTerminal: Boolean = false
+    )
+
+    private suspend fun inspectPortalBeforeLogin(
         transport: GatewayHttpTransport,
         host: String
     ): PortalPreCheck {
@@ -202,7 +244,7 @@ class MikrotikGatewayClient private constructor(
                 loginRes.locationHeader?.contains("status", ignoreCase = true) == true
             ) {
                 val statusCheck = checkActualLoginStatus(transport, host)
-                if (statusCheck.success) {
+                if (statusCheck.loggedIn) {
                     return PortalPreCheck(alreadyLoggedIn = true)
                 }
             }
@@ -219,36 +261,46 @@ class MikrotikGatewayClient private constructor(
         }
     }
 
-    private fun checkActualLoginStatus(
+    private suspend fun checkActualLoginStatus(
         transport: GatewayHttpTransport,
         host: String
-    ): LoginResult {
+    ): StatusCheckResult {
         return try {
             val res = transport.get("http://$host/status", followRedirects = false)
             if (MikrotikErrorParser.isLoginRedirect(res.code, res.locationHeader)) {
-                return LoginResult(false, strings.get(R.string.mikrotik_err_redirect_login))
+                return StatusCheckResult(
+                    loggedIn = false,
+                    errorMessage = strings.get(R.string.mikrotik_err_redirect_login)
+                )
             }
 
             if (res.isSuccessful && MikrotikErrorParser.isStatusPageLoggedIn(res.body)) {
-                return LoginResult(true, "")
+                return StatusCheckResult(loggedIn = true)
             }
 
             if (res.isSuccessful) {
                 val bodyErr = MikrotikErrorParser.extractErrorType(res.body)
                 if (bodyErr != null) {
-                    return LoginResult(false, MikrotikErrorParser.formatErrorMessage(bodyErr, strings))
+                    return StatusCheckResult(
+                        loggedIn = false,
+                        errorMessage = MikrotikErrorParser.formatErrorMessage(bodyErr, strings),
+                        isTerminal = bodyErr.isTerminalForVoucher
+                    )
                 }
             }
 
-            LoginResult(false, "")
+            StatusCheckResult(loggedIn = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Status check failed for host=$host; falling back to 204 probe", e)
             if (transport.probeGenerate204()) {
-                LoginResult(true, "")
+                StatusCheckResult(loggedIn = true)
             } else {
-                LoginResult(false, strings.get(R.string.mikrotik_err_no_internet))
+                StatusCheckResult(
+                    loggedIn = false,
+                    errorMessage = strings.get(R.string.mikrotik_err_no_internet)
+                )
             }
         }
     }
@@ -297,19 +349,17 @@ class MikrotikGatewayClient private constructor(
         override fun getActiveGatewayIp(): String {
             try {
                 val cm = appContext.getSystemService(ConnectivityManager::class.java)
-                val wifiNetwork = findWifiNetwork(cm) ?: cm?.activeNetwork
-                if (wifiNetwork != null) {
-                    val linkProps = cm?.getLinkProperties(wifiNetwork)
-                    val routes = linkProps?.routes
-                    val defaultRoute =
-                        routes?.firstOrNull { it.isDefaultRoute && it.hasUsableGateway() && it.gateway is Inet4Address }
-                            ?: routes?.firstOrNull { it.hasUsableGateway() && it.gateway is Inet4Address }
-                            ?: routes?.firstOrNull { it.isDefaultRoute && it.hasUsableGateway() }
-                            ?: routes?.firstOrNull { it.hasUsableGateway() }
-                    val gatewayAddress = defaultRoute?.gateway?.hostAddress
-                    if (!gatewayAddress.isNullOrEmpty()) {
-                        return gatewayAddress
-                    }
+                val wifiNetwork = findWifiNetwork(cm) ?: return ""
+                val linkProps = cm?.getLinkProperties(wifiNetwork)
+                val routes = linkProps?.routes
+                val defaultRoute =
+                    routes?.firstOrNull { it.isDefaultRoute && it.hasUsableGateway() && it.gateway is Inet4Address }
+                        ?: routes?.firstOrNull { it.hasUsableGateway() && it.gateway is Inet4Address }
+                        ?: routes?.firstOrNull { it.isDefaultRoute && it.hasUsableGateway() }
+                        ?: routes?.firstOrNull { it.hasUsableGateway() }
+                val gatewayAddress = defaultRoute?.gateway?.hostAddress
+                if (!gatewayAddress.isNullOrEmpty()) {
+                    return gatewayAddress
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed reading active gateway via LinkProperties", e)
@@ -351,10 +401,16 @@ class MikrotikGatewayClient private constructor(
                             initCause(e)
                         }
                     }
-                    if (addresses.isEmpty()) {
-                        throw UnknownHostException("Unable to resolve host: $hostname")
+                    val filtered = addresses.filter {
+                        !it.isAnyLocalAddress &&
+                            !it.isLoopbackAddress &&
+                            !it.isLinkLocalAddress &&
+                            !it.isMulticastAddress
                     }
-                    return addresses
+                    if (filtered.isEmpty()) {
+                        throw UnknownHostException("Unable to resolve safe gateway host: $hostname")
+                    }
+                    return filtered
                 }
             }
 
@@ -400,13 +456,13 @@ class MikrotikGatewayClient private constructor(
         private val noRedirectClient: OkHttpClient
     ) : GatewayHttpTransport {
 
-        override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+        override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
             val req = Request.Builder().url(url).get().build()
             val targetClient = if (followRedirects) client else noRedirectClient
             return executeWithSafeRedirects(targetClient, req, followRedirects)
         }
 
-        override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+        override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
             val formBuilder = FormBody.Builder()
             for ((k, v) in fields) {
                 formBuilder.add(k, v)
@@ -415,7 +471,7 @@ class MikrotikGatewayClient private constructor(
             return executeWithSafeRedirects(client, req, followRedirects = true)
         }
 
-        private fun executeWithSafeRedirects(
+        private suspend fun executeWithSafeRedirects(
             httpClient: OkHttpClient,
             initialRequest: Request,
             followRedirects: Boolean
@@ -424,8 +480,9 @@ class MikrotikGatewayClient private constructor(
             var redirectsFollowed = 0
 
             while (true) {
+                currentCoroutineContext().ensureActive()
                 var nextRedirect: Request? = null
-                val response = httpClient.newCall(currentRequest).execute().use { res ->
+                val response = httpClient.newCall(currentRequest).executeCancellably { res ->
                     val location = res.header("Location")
                     val candidate = if (followRedirects && redirectsFollowed < MAX_REDIRECTS) {
                         buildSafeRedirectRequest(currentRequest, res.code, location)
@@ -459,17 +516,48 @@ class MikrotikGatewayClient private constructor(
             }
         }
 
-        override fun probeGenerate204(): Boolean {
+        override suspend fun probeGenerate204(): Boolean {
             return try {
                 val req = Request.Builder()
                     .url("http://connectivitycheck.gstatic.com/generate_204")
                     .get()
                     .build()
-                noRedirectClient.newCall(req).execute().use { it.code == 204 }
+                noRedirectClient.newCall(req).executeCancellably { it.code == 204 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Connectivity 204 probe failed", e)
                 false
             }
+        }
+
+        private suspend fun <T> Call.executeCancellably(
+            parseResponse: (Response) -> T
+        ): T = suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { cancel() }
+            enqueue(object : Callback {
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        response.use { res ->
+                            if (!cont.isActive) return
+                            val parsed = parseResponse(res)
+                            if (cont.isActive) {
+                                cont.resume(parsed)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        if (cont.isActive) {
+                            cont.resumeWithException(t)
+                        }
+                    }
+                }
+
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(e)
+                    }
+                }
+            })
         }
     }
 

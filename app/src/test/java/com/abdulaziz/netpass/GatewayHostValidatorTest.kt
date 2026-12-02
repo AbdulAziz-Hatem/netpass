@@ -28,6 +28,14 @@ class GatewayHostValidatorTest {
         assertNull(GatewayHostValidator.sanitizeAndValidate("10.0.0.1/login"))
         assertNull(GatewayHostValidator.sanitizeAndValidate("10.0.0.1@evil.com"))
         assertNull(GatewayHostValidator.sanitizeAndValidate("10.0.0.1:70000"))
+        assertNull(GatewayHostValidator.sanitizeAndValidate("10.0.0.1:+80"))
+        assertNull(GatewayHostValidator.sanitizeAndValidate("10.0.0.1:080"))
+        assertNull(GatewayHostValidator.sanitizeAndValidate("10.0.0.1:٨٠"))
+        assertNull(GatewayHostValidator.sanitizeAndValidate("127.0.0.1"))
+        assertNull(GatewayHostValidator.sanitizeAndValidate("localhost"))
+        assertNull(GatewayHostValidator.sanitizeAndValidate("0.0.0.0"))
+        assertNull(GatewayHostValidator.sanitizeAndValidate("169.254.1.1"))
+        assertNull(GatewayHostValidator.sanitizeAndValidate("255.255.255.255"))
         assertNull(GatewayHostValidator.sanitizeAndValidate("10.0.0.1\r\nX-Injected: 1"))
     }
 

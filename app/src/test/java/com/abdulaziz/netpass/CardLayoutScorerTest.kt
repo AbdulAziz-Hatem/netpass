@@ -348,4 +348,76 @@ class CardLayoutScorerTest {
         assertFalse(evaluation.hasClippedHeroCandidate)
         assertEquals("65432198", evaluation.bestCandidate?.pin)
     }
+
+    @Test
+    fun centeredBarcodeAndSnTokens_areStrictlyDisqualifiedEvenAlone() {
+        val lines = listOf(
+            ObservedLine(
+                text = "Barcode: 40757312",
+                blockText = "Barcode: 40757312",
+                left = 200,
+                top = 220,
+                right = 800,
+                bottom = 300,
+                localBgLuma = 220,
+                localContrastDelta = 90
+            ),
+            ObservedLine(
+                text = "SN: 99887766",
+                blockText = "SN: 99887766",
+                left = 220,
+                top = 330,
+                right = 780,
+                bottom = 410
+            )
+        )
+
+        val evaluation = CardLayoutScorer.scoreFrame(
+            lines = lines,
+            frameWidth = 1000,
+            frameHeight = 600,
+            minLen = 4,
+            maxLen = 14
+        )
+
+        assertNull(evaluation.bestCandidate)
+        assertFalse(evaluation.hasClippedHeroCandidate)
+    }
+
+    @Test
+    fun edgeClippedPhoneNumber_doesNotSuppressCenteredUnclippedPin() {
+        val lines = listOf(
+            ObservedLine(
+                text = "771234567",
+                blockText = "771234567",
+                left = 2,
+                top = 150,
+                right = 420,
+                bottom = 250,
+                localBgLuma = 220,
+                localContrastDelta = 90
+            ),
+            ObservedLine(
+                text = "91827364",
+                blockText = "91827364",
+                left = 260,
+                top = 280,
+                right = 740,
+                bottom = 365,
+                localBgLuma = 220,
+                localContrastDelta = 90
+            )
+        )
+
+        val evaluation = CardLayoutScorer.scoreFrame(
+            lines = lines,
+            frameWidth = 1000,
+            frameHeight = 600,
+            minLen = 7,
+            maxLen = 14
+        )
+
+        assertFalse(evaluation.hasClippedHeroCandidate)
+        assertEquals("91827364", evaluation.bestCandidate?.pin)
+    }
 }

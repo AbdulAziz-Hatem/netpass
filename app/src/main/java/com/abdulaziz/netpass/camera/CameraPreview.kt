@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "CameraPreview"
 
@@ -64,6 +65,7 @@ fun CameraPreview(
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var focusRequestToken by remember { mutableStateOf(0) }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    val isDisposed = remember { AtomicBoolean(false) }
 
     val analyzer = remember {
         VoucherAnalyzer(
@@ -156,6 +158,7 @@ fun CameraPreview(
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed.set(true)
             previewViewRef?.keepScreenOn = false
             analyzer.close()
             try {
@@ -182,8 +185,10 @@ fun CameraPreview(
             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
 
             cameraProviderFuture.addListener({
+                if (isDisposed.get() || cameraExecutor.isShutdown) return@addListener
                 try {
                     val cameraProvider = cameraProviderFuture.get()
+                    if (isDisposed.get() || cameraExecutor.isShutdown) return@addListener
                     cameraProviderInstance = cameraProvider
 
                     val preview = Preview.Builder().build().also {
@@ -207,6 +212,7 @@ fun CameraPreview(
                             it.setAnalyzer(cameraExecutor, analyzer)
                         }
 
+                    if (isDisposed.get() || cameraExecutor.isShutdown) return@addListener
                     cameraProvider.unbindAll()
                     val boundCamera = cameraProvider.bindToLifecycle(
                         lifecycleOwner,

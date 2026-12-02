@@ -52,6 +52,7 @@ import com.abdulaziz.netpass.camera.CameraPreview
 import com.abdulaziz.netpass.camera.RadarLevel
 import com.abdulaziz.netpass.camera.ScanGuidanceEvent
 import com.abdulaziz.netpass.ui.EmeraldGreen
+import com.abdulaziz.netpass.ui.EmeraldGreenAccessible
 
 @Composable
 fun CameraScanOverlay(
@@ -176,7 +177,7 @@ fun CameraScanOverlay(
                         Icon(
                             Icons.Default.ZoomIn,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -207,7 +208,7 @@ fun CameraScanOverlay(
                     Icon(
                         if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
                         contentDescription = null,
-                        tint = Color.White
+                        tint = if (torchEnabled) MaterialTheme.colorScheme.onPrimary else Color.White
                     )
                 }
             }
@@ -215,7 +216,7 @@ fun CameraScanOverlay(
             if (statusMessage.isNotEmpty()) {
                 Surface(
                     color = if (radarLevel == RadarLevel.LOCKING) {
-                        EmeraldGreen.copy(alpha = 0.85f)
+                        EmeraldGreenAccessible
                     } else {
                         Color.Black.copy(alpha = 0.72f)
                     },

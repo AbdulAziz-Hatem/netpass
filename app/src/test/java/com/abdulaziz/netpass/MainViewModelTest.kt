@@ -368,10 +368,53 @@ class MainViewModelTest {
         assertFalse(vm.handleBackPress())
     }
 
+    @Test
+    fun selectTtsVoiceAndEngine_announceWithUpdatedVoiceImmediatelyBeforeAsyncCollect() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(
+            initialSettings = AppSettings(
+                isFirstLaunch = false,
+                selectedTtsEngine = "com.example.old",
+                selectedVoiceName = "old-voice"
+            )
+        )
+        val feedback = FakeFeedbackController()
+        val vm = MainViewModel(repo, FakeHotspotAuthClient(), { feedback }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        vm.selectTtsVoice("new-voice", "New Voice")
+        assertEquals("new-voice", feedback.lastSpokenVoiceName)
+        assertEquals("new-voice", vm.uiState.value.settings.selectedVoiceName)
+
+        vm.selectTtsEngine("com.example.new", "New Engine")
+        assertEquals("", feedback.lastSpokenVoiceName)
+        assertEquals("com.example.new", vm.uiState.value.settings.selectedTtsEngine)
+        assertEquals("", vm.uiState.value.settings.selectedVoiceName)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun executeLogin_ignoresNonFatalHistoryStorageIoExceptionAfterSuccess() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false)).apply {
+            historyWriteException = java.io.IOException("Disk full")
+        }
+        val auth = FakeHotspotAuthClient(nextLoginResult = LoginResult(true, "OK", "OK_SPOKEN"))
+        val vm = MainViewModel(repo, auth, { FakeFeedbackController() }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        vm.executeLogin("12345678")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isLoggingIn)
+        assertEquals(UiStatusSeverity.SUCCESS, vm.uiState.value.statusSeverity)
+        assertEquals("OK", vm.uiState.value.statusText)
+    }
+
     private class FakePreferencesRepository(
         initialSettings: AppSettings = AppSettings(),
         initialHistory: List<VoucherRecord> = emptyList()
     ) : PreferencesRepository {
+
+        var historyWriteException: Exception? = null
 
         private val _settings = MutableStateFlow(initialSettings)
         private val _history = MutableStateFlow(initialHistory)
@@ -397,6 +440,7 @@ class MainViewModelTest {
         }
 
         override suspend fun addVoucherToHistory(pin: String, timestamp: Long) {
+            historyWriteException?.let { throw it }
             _history.update { current ->
                 listOf(VoucherRecord(pin, timestamp)) + current.filter { it.pin != pin }
             }
@@ -438,6 +482,7 @@ class MainViewModelTest {
         var vibrateHoldStillCount = 0
         var ttsEnabledState: Boolean? = null
         var lastSpeakAppTtsEnabled: Boolean? = null
+        var lastSpokenVoiceName: String? = null
         var lastSpokenPriority: SpeechPriority? = null
         var lastSpeakDelayMs: Long? = null
         var released = false
@@ -457,6 +502,7 @@ class MainViewModelTest {
             delayMs: Long
         ) {
             lastSpeakAppTtsEnabled = enabled
+            lastSpokenVoiceName = voiceName
             lastSpokenPriority = priority
             lastSpeakDelayMs = delayMs
             spokenMessages.add(text)

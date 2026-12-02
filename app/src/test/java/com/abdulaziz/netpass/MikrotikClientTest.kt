@@ -1,8 +1,10 @@
 package com.abdulaziz.netpass
 
 import com.abdulaziz.netpass.domain.StringResolver
+import com.abdulaziz.netpass.network.ChapChallenge
 import com.abdulaziz.netpass.network.GatewayHttpResponse
 import com.abdulaziz.netpass.network.GatewayHttpTransport
+import com.abdulaziz.netpass.network.MikrotikErrorParser
 import com.abdulaziz.netpass.network.MikrotikGatewayClient
 import com.abdulaziz.netpass.network.NetworkEnvironment
 import kotlinx.coroutines.test.runTest
@@ -43,7 +45,7 @@ class MikrotikClientTest {
     fun login_fallsBackToPinAsPasswordWhenEmptyPasswordRejectedWithInvalidCredentials() = runTest {
         val postedPayloads = mutableListOf<Map<String, String>>()
         val transport = object : GatewayHttpTransport {
-            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
                 return when {
                     url.endsWith("/login") -> GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
                     url.endsWith("/status") -> GatewayHttpResponse(200, true, null, "<form action='/logout'>Logout</form>")
@@ -51,7 +53,7 @@ class MikrotikClientTest {
                 }
             }
 
-            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
                 postedPayloads.add(fields)
                 return if (!fields.containsKey("password")) {
                     GatewayHttpResponse(200, true, null, "<div class='error'>Invalid username or password</div>")
@@ -60,7 +62,7 @@ class MikrotikClientTest {
                 }
             }
 
-            override fun probeGenerate204(): Boolean = false
+            override suspend fun probeGenerate204(): Boolean = false
         }
 
         val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
@@ -80,16 +82,16 @@ class MikrotikClientTest {
     fun login_stopsImmediatelyOnTerminalVoucherErrorWithoutTryingSecondPayload() = runTest {
         val postedPayloads = mutableListOf<Map<String, String>>()
         val transport = object : GatewayHttpTransport {
-            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
                 return GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
             }
 
-            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
                 postedPayloads.add(fields)
                 return GatewayHttpResponse(200, true, null, "<div>Uptime limit reached</div>")
             }
 
-            override fun probeGenerate204(): Boolean = false
+            override suspend fun probeGenerate204(): Boolean = false
         }
 
         val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
@@ -104,16 +106,16 @@ class MikrotikClientTest {
     fun login_returnsAlreadyConnectedWhenPreCheckStatusIsLoggedIn() = runTest {
         var postCount = 0
         val transport = object : GatewayHttpTransport {
-            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
                 return GatewayHttpResponse(200, true, null, "<form action='/logout'><button>Logout</button></form>")
             }
 
-            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
                 postCount++
                 return GatewayHttpResponse(200, true, null, "")
             }
 
-            override fun probeGenerate204(): Boolean = true
+            override suspend fun probeGenerate204(): Boolean = true
         }
 
         val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
@@ -129,7 +131,7 @@ class MikrotikClientTest {
         val requestedUrls = mutableListOf<String>()
         val postedPayloads = mutableListOf<Map<String, String>>()
         val transport = object : GatewayHttpTransport {
-            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
                 requestedUrls.add(url)
                 return when {
                     url.endsWith("/login") -> GatewayHttpResponse(
@@ -143,13 +145,13 @@ class MikrotikClientTest {
                 }
             }
 
-            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
                 requestedUrls.add(url)
                 postedPayloads.add(fields)
                 return GatewayHttpResponse(200, true, null, "<html>OK</html>")
             }
 
-            override fun probeGenerate204(): Boolean = false
+            override suspend fun probeGenerate204(): Boolean = false
         }
 
         val client = MikrotikGatewayClient(
@@ -170,7 +172,7 @@ class MikrotikClientTest {
         val postedPayloads = mutableListOf<Map<String, String>>()
         var statusCheckCount = 0
         val transport = object : GatewayHttpTransport {
-            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
                 return when {
                     url.endsWith("/login") -> GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
                     url.endsWith("/status") -> {
@@ -181,7 +183,7 @@ class MikrotikClientTest {
                 }
             }
 
-            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
                 postedPayloads.add(fields)
                 return if (!fields.containsKey("password")) {
                     GatewayHttpResponse(302, false, "/login", "")
@@ -190,7 +192,7 @@ class MikrotikClientTest {
                 }
             }
 
-            override fun probeGenerate204(): Boolean = false
+            override suspend fun probeGenerate204(): Boolean = false
         }
 
         val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
@@ -208,7 +210,7 @@ class MikrotikClientTest {
         val postedPayloads = mutableListOf<Map<String, String>>()
         var statusCheckCount = 0
         val transport = object : GatewayHttpTransport {
-            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
                 return when {
                     url.endsWith("/login") -> GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
                     url.endsWith("/status") -> {
@@ -219,12 +221,12 @@ class MikrotikClientTest {
                 }
             }
 
-            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
                 postedPayloads.add(fields)
                 return GatewayHttpResponse(302, false, "http://10.0.0.1/login?dst=http://10.0.0.1/status", "")
             }
 
-            override fun probeGenerate204(): Boolean = false
+            override suspend fun probeGenerate204(): Boolean = false
         }
 
         val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
@@ -241,7 +243,7 @@ class MikrotikClientTest {
         val postedPayloads = mutableListOf<Map<String, String>>()
         var statusCheckCount = 0
         val transport = object : GatewayHttpTransport {
-            override fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
                 return when {
                     url.endsWith("/login") -> GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
                     url.endsWith("/status") -> {
@@ -252,12 +254,12 @@ class MikrotikClientTest {
                 }
             }
 
-            override fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
                 postedPayloads.add(fields)
                 return GatewayHttpResponse(302, false, "/alogin?dst=http://10.0.0.1/status", "")
             }
 
-            override fun probeGenerate204(): Boolean = false
+            override suspend fun probeGenerate204(): Boolean = false
         }
 
         val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
@@ -320,6 +322,80 @@ class MikrotikClientTest {
 
         assertEquals(MikrotikGatewayClient.MAX_RESPONSE_BYTES, readBytes.size)
         assertEquals(0, MikrotikGatewayClient.readBoundedBodyBytes(null).size)
+    }
+
+    @Test
+    fun login_refreshesChapChallengeBeforeSecondPayload() = runTest {
+        val postedPayloads = mutableListOf<Map<String, String>>()
+        var loginGetCount = 0
+        val challenge2 = ChapChallenge(byteArrayOf(5, 6), byteArrayOf(7, 8))
+        val transport = object : GatewayHttpTransport {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+                return when {
+                    url.endsWith("/login") -> {
+                        loginGetCount++
+                        val script = if (loginGetCount == 1) {
+                            """<script>hexMD5('\001\002' + document.login.password.value + '\003\004');</script>"""
+                        } else {
+                            """<script>hexMD5('\005\006' + document.login.password.value + '\007\010');</script>"""
+                        }
+                        GatewayHttpResponse(200, true, null, script)
+                    }
+                    url.endsWith("/status") -> GatewayHttpResponse(200, true, null, "<form action='/logout'>Logout</form>")
+                    else -> GatewayHttpResponse(404, false, null, "")
+                }
+            }
+
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+                postedPayloads.add(fields)
+                return if (postedPayloads.size == 1) {
+                    GatewayHttpResponse(302, false, "/login", "")
+                } else {
+                    GatewayHttpResponse(200, true, null, "<html>OK</html>")
+                }
+            }
+
+            override suspend fun probeGenerate204(): Boolean = false
+        }
+
+        val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
+        val result = client.login("12345678", customGateway = "")
+
+        assertTrue(result.success)
+        assertEquals(2, loginGetCount)
+        assertEquals(2, postedPayloads.size)
+        assertEquals(
+            MikrotikErrorParser.computeChapResponse("12345678", challenge2),
+            postedPayloads[1]["password"]
+        )
+    }
+
+    @Test
+    fun login_preservesSpecificTerminalStatusErrorAndStopsSecondPayload() = runTest {
+        val postedPayloads = mutableListOf<Map<String, String>>()
+        val transport = object : GatewayHttpTransport {
+            override suspend fun get(url: String, followRedirects: Boolean): GatewayHttpResponse {
+                return when {
+                    url.endsWith("/login") -> GatewayHttpResponse(200, true, null, "<form><input name='username'/></form>")
+                    url.endsWith("/status") -> GatewayHttpResponse(200, true, null, "<div>Uptime limit reached</div>")
+                    else -> GatewayHttpResponse(404, false, null, "")
+                }
+            }
+
+            override suspend fun postForm(url: String, fields: Map<String, String>): GatewayHttpResponse {
+                postedPayloads.add(fields)
+                return GatewayHttpResponse(200, true, null, "<html>Unexpected response</html>")
+            }
+
+            override suspend fun probeGenerate204(): Boolean = false
+        }
+
+        val client = MikrotikGatewayClient(resolver, FakeNetworkEnvironment(transport = transport))
+        val result = client.login("12345678", customGateway = "")
+
+        assertFalse(result.success)
+        assertEquals("ERR_UPTIME_LIMIT", result.message)
+        assertEquals(1, postedPayloads.size)
     }
 
     private class FakeNetworkEnvironment(

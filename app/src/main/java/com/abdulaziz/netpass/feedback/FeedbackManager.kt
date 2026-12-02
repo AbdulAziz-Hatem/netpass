@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class FeedbackManager(
     context: Context,
     private var enginePackage: String = ""
-) : TextToSpeech.OnInitListener, FeedbackController {
+) : FeedbackController {
 
     private val appContext = context.applicationContext
     private val tonePlayer = PcmTonePlayer(appContext)
@@ -47,6 +47,8 @@ class FeedbackManager(
         get() = released.get()
 
     private var ttsGeneration = 0L
+    private var lastTtsInitFailureMs = 0L
+    private var activeUtteranceId: String? = null
     private var directionalLockoutUntilMs = 0L
     private var pendingSpeechRunnable: Runnable? = null
     private var pendingDirectionalRunnable: Runnable? = null
@@ -104,11 +106,11 @@ class FeedbackManager(
         val expectedGeneration = ttsGeneration
         val listener = object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) = abandonDuckFocus()
+            override fun onDone(utteranceId: String?) = abandonDuckFocusForUtterance(utteranceId)
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) = abandonDuckFocus()
-            override fun onError(utteranceId: String?, errorCode: Int) = abandonDuckFocus()
-            override fun onStop(utteranceId: String?, interrupted: Boolean) = abandonDuckFocus()
+            override fun onError(utteranceId: String?) = abandonDuckFocusForUtterance(utteranceId)
+            override fun onError(utteranceId: String?, errorCode: Int) = abandonDuckFocusForUtterance(utteranceId)
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = abandonDuckFocusForUtterance(utteranceId)
         }
 
         val initListener = TextToSpeech.OnInitListener { status ->
@@ -131,6 +133,7 @@ class FeedbackManager(
         ttsGeneration++
         isTtsReady = false
         pendingInitialSpeak = null
+        activeUtteranceId = null
         abandonDuckFocus()
         val current = tts
         tts = null
@@ -147,6 +150,7 @@ class FeedbackManager(
         if (isReleased || !isTtsEnabled || expectedGeneration != ttsGeneration) return
         val engine = tts ?: return
         if (status == TextToSpeech.SUCCESS) {
+            lastTtsInitFailureMs = 0L
             val defaultLocale = Locale.getDefault()
             val targetLocale = when (defaultLocale.language) {
                 "ar", "en" -> defaultLocale
@@ -159,8 +163,9 @@ class FeedbackManager(
                 dispatchSpeechInternal(text, useAppTts = true, voiceName = voiceName, priority = priority)
             }
         } else {
-            isTtsReady = false
-            pendingInitialSpeak = null
+            Log.w(TAG, "TTS initialization failed with status=$status")
+            lastTtsInitFailureMs = SystemClock.elapsedRealtime()
+            shutdownTts()
         }
     }
 
@@ -170,6 +175,7 @@ class FeedbackManager(
             if (isReleased) return@runOnMainThread
             isTtsEnabled = enabled
             if (enabled && tts == null) {
+                lastTtsInitFailureMs = 0L
                 initTts(enginePackage)
             } else if (!enabled && tts != null) {
                 shutdownTts()
@@ -182,6 +188,7 @@ class FeedbackManager(
         runOnMainThread {
             if (isReleased || pkg == enginePackage) return@runOnMainThread
             enginePackage = pkg
+            lastTtsInitFailureMs = 0L
             if (isTtsEnabled) {
                 initTts(pkg)
             }
@@ -232,12 +239,6 @@ class FeedbackManager(
         return (fromTts + fromPackageManager)
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase(Locale.getDefault()) }
-    }
-
-    override fun onInit(status: Int) {
-        runOnMainThread {
-            handleTtsInit(status, ttsGeneration)
-        }
     }
 
     override fun speak(
@@ -304,9 +305,16 @@ class FeedbackManager(
         if (useAppTts) {
             if (!isTtsEnabled) {
                 setTtsEnabled(true)
+            } else if (tts == null) {
+                val now = SystemClock.elapsedRealtime()
+                if (lastTtsInitFailureMs == 0L || now - lastTtsInitFailureMs >= TTS_INIT_RETRY_COOLDOWN_MS) {
+                    initTts(enginePackage)
+                }
             }
             if (!isTtsReady) {
-                pendingInitialSpeak = Triple(text, voiceName, priority)
+                if (tts != null) {
+                    pendingInitialSpeak = Triple(text, voiceName, priority)
+                }
                 return
             }
             tts?.let { engine ->
@@ -314,9 +322,14 @@ class FeedbackManager(
                     val found = engine.voices?.find { it.name == voiceName }
                     if (found != null) engine.voice = found
                 }
-                requestDuckFocus()
                 val utteranceId = "NetPass_${utteranceCounter.incrementAndGet()}"
-                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                activeUtteranceId = utteranceId
+                requestDuckFocus()
+                val speakStatus = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                if (speakStatus == TextToSpeech.ERROR) {
+                    activeUtteranceId = null
+                    abandonDuckFocus()
+                }
             }
         } else if (isScreenReaderActive) {
             val view = accessibilityViewRef?.get()
@@ -350,6 +363,15 @@ class FeedbackManager(
             }
         } catch (e: Exception) {
             Log.w(TAG, "AudioFocus request failed", e)
+        }
+    }
+
+    private fun abandonDuckFocusForUtterance(utteranceId: String?) {
+        runOnMainThread {
+            if (utteranceId != null && utteranceId == activeUtteranceId) {
+                activeUtteranceId = null
+                abandonDuckFocus()
+            }
         }
     }
 
@@ -420,5 +442,6 @@ class FeedbackManager(
 
     companion object {
         private const val TAG = "FeedbackManager"
+        private const val TTS_INIT_RETRY_COOLDOWN_MS = 5000L
     }
 }

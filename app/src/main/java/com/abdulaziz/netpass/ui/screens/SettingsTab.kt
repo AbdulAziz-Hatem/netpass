@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -88,7 +87,7 @@ private const val TAG = "SettingsTab"
 @Composable
 fun SettingsTab(
     settings: AppSettings,
-    onSettingsChange: (AppSettings) -> Unit,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSelectTtsEngine: (packageName: String, label: String) -> Unit,
     onSelectTtsVoice: (voiceName: String, displayLabel: String) -> Unit,
     onTestVoice: () -> Unit,
@@ -103,6 +102,7 @@ fun SettingsTab(
 
     var installedEngines by remember { mutableStateOf(feedback.getInstalledEngines()) }
     var availableVoices by remember { mutableStateOf(feedback.getAvailableVoices()) }
+    var resetGeneration by remember { mutableStateOf(0) }
 
     DisposableEffect(lifecycleOwner, feedback) {
         val observer = LifecycleEventObserver { _, event ->
@@ -144,7 +144,7 @@ fun SettingsTab(
                 availableVoices = availableVoices,
                 onRefreshEngines = { installedEngines = feedback.getInstalledEngines() },
                 onRefreshVoices = { availableVoices = feedback.getAvailableVoices() },
-                onSettingsChange = onSettingsChange,
+                onUpdateSettings = onUpdateSettings,
                 onSelectTtsEngine = onSelectTtsEngine,
                 onSelectTtsVoice = onSelectTtsVoice,
                 onTestVoice = onTestVoice
@@ -155,14 +155,16 @@ fun SettingsTab(
             MikrotikSettingsCard(
                 settings = settings,
                 activeWifiGateway = activeWifiGateway,
-                onSettingsChange = onSettingsChange
+                resetGeneration = resetGeneration,
+                onUpdateSettings = onUpdateSettings
             )
         }
 
         item {
             PinLengthSettingsCard(
                 settings = settings,
-                onSettingsChange = onSettingsChange
+                resetGeneration = resetGeneration,
+                onUpdateSettings = onUpdateSettings
             )
         }
 
@@ -191,17 +193,20 @@ fun SettingsTab(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f),
                 iconTint = MaterialTheme.colorScheme.secondary,
-                trailingIconTint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                trailingIconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                 onClick = onOpenAbout
             )
         }
 
         item {
             OutlinedButton(
-                onClick = onResetDefaults,
+                onClick = {
+                    resetGeneration++
+                    onResetDefaults()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .minimumInteractiveComponentSize(),
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -221,7 +226,7 @@ private fun AudioSettingsCard(
     availableVoices: List<Voice>,
     onRefreshEngines: () -> Unit,
     onRefreshVoices: () -> Unit,
-    onSettingsChange: (AppSettings) -> Unit,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSelectTtsEngine: (packageName: String, label: String) -> Unit,
     onSelectTtsVoice: (voiceName: String, displayLabel: String) -> Unit,
     onTestVoice: () -> Unit
@@ -248,36 +253,79 @@ private fun AudioSettingsCard(
                 title = stringResource(R.string.setting_voice_title),
                 subtitle = stringResource(R.string.setting_voice_subtitle),
                 checked = settings.voiceAnnounce,
-                onToggle = { onSettingsChange(settings.copy(voiceAnnounce = !settings.voiceAnnounce)) }
+                onToggle = { onUpdateSettings { it.copy(voiceAnnounce = !it.voiceAnnounce) } }
             )
 
             if (settings.voiceAnnounce) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.setting_tts_engine_label),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                ExposedDropdownMenuBox(
+                    expanded = engineDropdownExpanded,
+                    onExpandedChange = { expanded ->
+                        if (expanded) onRefreshEngines()
+                        engineDropdownExpanded = expanded
+                    }
+                ) {
+                    val currentEngineLabel = installedEngines
+                        .find { it.packageName == settings.selectedTtsEngine }
+                        ?.label
+                        ?: if (settings.selectedTtsEngine.isEmpty()) defaultEngineLabel else settings.selectedTtsEngine
+
+                    OutlinedTextField(
+                        value = currentEngineLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(R.string.setting_tts_engine_label)) },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = engineDropdownExpanded)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                        shape = RoundedCornerShape(12.dp)
                     )
 
-                    ExposedDropdownMenuBox(
+                    ExposedDropdownMenu(
                         expanded = engineDropdownExpanded,
+                        onDismissRequest = { engineDropdownExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(defaultEngineLabel, fontWeight = FontWeight.Bold) },
+                            onClick = {
+                                engineDropdownExpanded = false
+                                onSelectTtsEngine("", defaultEngineLabel)
+                            }
+                        )
+                        installedEngines.forEach { engine ->
+                            DropdownMenuItem(
+                                text = { Text(engine.label) },
+                                onClick = {
+                                    engineDropdownExpanded = false
+                                    onSelectTtsEngine(engine.packageName, engine.label)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (availableVoices.isNotEmpty()) {
+                    ExposedDropdownMenuBox(
+                        expanded = voiceDropdownExpanded,
                         onExpandedChange = { expanded ->
-                            if (expanded) onRefreshEngines()
-                            engineDropdownExpanded = expanded
+                            if (expanded) onRefreshVoices()
+                            voiceDropdownExpanded = expanded
                         }
                     ) {
-                        val currentEngineLabel = installedEngines
-                            .find { it.packageName == settings.selectedTtsEngine }
-                            ?.label
-                            ?: if (settings.selectedTtsEngine.isEmpty()) defaultEngineLabel else settings.selectedTtsEngine
+                        val currentVoiceLabel = availableVoices
+                            .find { it.name == settings.selectedVoiceName }
+                            ?.let { "${it.locale.displayLanguage} - ${it.name}" }
+                            ?: defaultVoiceLabel
 
                         OutlinedTextField(
-                            value = currentEngineLabel,
+                            value = currentVoiceLabel,
                             onValueChange = {},
                             readOnly = true,
+                            label = { Text(stringResource(R.string.setting_tts_voice_label)) },
                             trailingIcon = {
-                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = engineDropdownExpanded)
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceDropdownExpanded)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -286,84 +334,25 @@ private fun AudioSettingsCard(
                         )
 
                         ExposedDropdownMenu(
-                            expanded = engineDropdownExpanded,
-                            onDismissRequest = { engineDropdownExpanded = false }
+                            expanded = voiceDropdownExpanded,
+                            onDismissRequest = { voiceDropdownExpanded = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text(defaultEngineLabel, fontWeight = FontWeight.Bold) },
+                                text = { Text(defaultVoiceLabel, fontWeight = FontWeight.Bold) },
                                 onClick = {
-                                    engineDropdownExpanded = false
-                                    onSelectTtsEngine("", defaultEngineLabel)
+                                    voiceDropdownExpanded = false
+                                    onSelectTtsVoice("", defaultVoiceLabel)
                                 }
                             )
-                            installedEngines.forEach { engine ->
+                            availableVoices.forEach { voice ->
+                                val label = "${voice.locale.displayLanguage} (${voice.locale.language}) - ${voice.name}"
                                 DropdownMenuItem(
-                                    text = { Text(engine.label) },
-                                    onClick = {
-                                        engineDropdownExpanded = false
-                                        onSelectTtsEngine(engine.packageName, engine.label)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (availableVoices.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = stringResource(R.string.setting_tts_voice_label),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                        )
-
-                        ExposedDropdownMenuBox(
-                            expanded = voiceDropdownExpanded,
-                            onExpandedChange = { expanded ->
-                                if (expanded) onRefreshVoices()
-                                voiceDropdownExpanded = expanded
-                            }
-                        ) {
-                            val currentVoiceLabel = availableVoices
-                                .find { it.name == settings.selectedVoiceName }
-                                ?.let { "${it.locale.displayLanguage} - ${it.name}" }
-                                ?: defaultVoiceLabel
-
-                            OutlinedTextField(
-                                value = currentVoiceLabel,
-                                onValueChange = {},
-                                readOnly = true,
-                                trailingIcon = {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceDropdownExpanded)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-
-                            ExposedDropdownMenu(
-                                expanded = voiceDropdownExpanded,
-                                onDismissRequest = { voiceDropdownExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(defaultVoiceLabel, fontWeight = FontWeight.Bold) },
+                                    text = { Text(label) },
                                     onClick = {
                                         voiceDropdownExpanded = false
-                                        onSelectTtsVoice("", defaultVoiceLabel)
+                                        onSelectTtsVoice(voice.name, label)
                                     }
                                 )
-                                availableVoices.forEach { voice ->
-                                    val label = "${voice.locale.displayLanguage} (${voice.locale.language}) - ${voice.name}"
-                                    DropdownMenuItem(
-                                        text = { Text(label) },
-                                        onClick = {
-                                            voiceDropdownExpanded = false
-                                            onSelectTtsVoice(voice.name, label)
-                                        }
-                                    )
-                                }
                             }
                         }
                     }
@@ -374,7 +363,7 @@ private fun AudioSettingsCard(
                 onClick = { openAndroidTtsSettings(context) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .minimumInteractiveComponentSize(),
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -387,14 +376,14 @@ private fun AudioSettingsCard(
                 title = stringResource(R.string.setting_radar_title),
                 subtitle = stringResource(R.string.setting_radar_subtitle),
                 checked = settings.radarSound,
-                onToggle = { onSettingsChange(settings.copy(radarSound = !settings.radarSound)) }
+                onToggle = { onUpdateSettings { it.copy(radarSound = !it.radarSound) } }
             )
 
             Button(
                 onClick = onTestVoice,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .minimumInteractiveComponentSize(),
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -410,11 +399,12 @@ private fun AudioSettingsCard(
 private fun MikrotikSettingsCard(
     settings: AppSettings,
     activeWifiGateway: String,
-    onSettingsChange: (AppSettings) -> Unit
+    resetGeneration: Int,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
     var gatewayInput by remember { mutableStateOf(settings.gatewayIp) }
 
-    LaunchedEffect(settings.gatewayIp) {
+    LaunchedEffect(settings.gatewayIp, resetGeneration) {
         if (gatewayInput != settings.gatewayIp) {
             gatewayInput = settings.gatewayIp
         }
@@ -440,7 +430,9 @@ private fun MikrotikSettingsCard(
                 Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {}
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -460,7 +452,7 @@ private fun MikrotikSettingsCard(
                 title = stringResource(R.string.setting_auto_login_title),
                 subtitle = stringResource(R.string.setting_auto_login_subtitle),
                 checked = settings.autoLoginOnScan,
-                onToggle = { onSettingsChange(settings.copy(autoLoginOnScan = !settings.autoLoginOnScan)) }
+                onToggle = { onUpdateSettings { it.copy(autoLoginOnScan = !it.autoLoginOnScan) } }
             )
 
             OutlinedTextField(
@@ -468,7 +460,8 @@ private fun MikrotikSettingsCard(
                 onValueChange = { raw ->
                     gatewayInput = raw
                     if (raw.isBlank() || GatewayHostValidator.sanitizeAndValidate(raw) != null) {
-                        onSettingsChange(settings.copy(gatewayIp = raw.trim()))
+                        val trimmed = raw.trim()
+                        onUpdateSettings { it.copy(gatewayIp = trimmed) }
                     }
                 },
                 label = { Text(stringResource(R.string.label_custom_gateway)) },
@@ -505,17 +498,20 @@ private val PIN_LENGTH_PRESETS = listOf(
 @Composable
 private fun PinLengthSettingsCard(
     settings: AppSettings,
-    onSettingsChange: (AppSettings) -> Unit
+    resetGeneration: Int,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
     var minLenInput by remember { mutableStateOf(settings.minLen.toString()) }
     var maxLenInput by remember { mutableStateOf(settings.maxLen.toString()) }
 
-    LaunchedEffect(settings.minLen, settings.maxLen) {
-        if (minLenInput.toIntOrNull() != settings.minLen) {
-            minLenInput = settings.minLen.toString()
+    LaunchedEffect(settings.minLen, settings.maxLen, resetGeneration) {
+        val targetMin = settings.minLen.toString()
+        if (minLenInput != targetMin) {
+            minLenInput = targetMin
         }
-        if (maxLenInput.toIntOrNull() != settings.maxLen) {
-            maxLenInput = settings.maxLen.toString()
+        val targetMax = settings.maxLen.toString()
+        if (maxLenInput != targetMax) {
+            maxLenInput = targetMax
         }
     }
 
@@ -536,7 +532,7 @@ private fun PinLengthSettingsCard(
             maxVal in VoucherValidator.MIN_ALLOWED_LENGTH..VoucherValidator.MAX_ALLOWED_LENGTH &&
             minVal <= maxVal
         ) {
-            onSettingsChange(settings.copy(minLen = minVal, maxLen = maxVal))
+            onUpdateSettings { it.copy(minLen = minVal, maxLen = maxVal) }
         }
     }
 
@@ -723,7 +719,7 @@ private fun SettingsQuickLinkCard(
                 Text(
                     text = subtitle,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Icon(

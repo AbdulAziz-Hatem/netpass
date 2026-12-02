@@ -62,6 +62,39 @@ object RoiCropper {
     private const val FP_BITS = 8
     private const val FP_ONE = 1 shl FP_BITS
     private const val FP_HALF = 1 shl (FP_BITS * 2 - 1)
+    private const val LUMA_GRID_SAMPLES = 8 * 5
+    private val IDENTITY_LUT = IntArray(256) { it }
+
+    private class ScratchBuffers {
+        val lumaSamples = IntArray(LUMA_GRID_SAMPLES)
+        val hist = IntArray(256)
+        val stretchLut = IntArray(256)
+        var croppedY = ByteArray(0)
+        var x0Arr = IntArray(0)
+        var x1Arr = IntArray(0)
+        var wxArr = IntArray(0)
+
+        fun ensureCroppedY(size: Int): ByteArray {
+            if (croppedY.size < size) {
+                croppedY = ByteArray(size)
+            }
+            return croppedY
+        }
+
+        fun ensureAxisMaps(outW: Int) {
+            if (x0Arr.size < outW) {
+                x0Arr = IntArray(outW)
+                x1Arr = IntArray(outW)
+                wxArr = IntArray(outW)
+            }
+        }
+    }
+
+    private val scratchThreadLocal = object : ThreadLocal<ScratchBuffers>() {
+        override fun initialValue(): ScratchBuffers = ScratchBuffers()
+    }
+
+    private fun scratch(): ScratchBuffers = scratchThreadLocal.get() ?: ScratchBuffers()
 
     /**
      * Samples a sparse 8x5 grid inside and just around [uprightBox] directly from the
@@ -113,7 +146,7 @@ object RoiCropper {
 
         val cols = 8
         val rows = 5
-        val samples = IntArray(cols * rows)
+        val samples = scratch().lumaSamples
         var count = 0
 
         for (r in 0 until rows) {
@@ -179,7 +212,7 @@ object RoiCropper {
             (sensorCrop.right - 1) * pixelStride
         if (lastRequiredIdx < 0 || lastRequiredIdx >= limit) return null
 
-        val croppedY = ByteArray(cropW * cropH)
+        val croppedY = scratch().ensureCroppedY(cropW * cropH)
         if (pixelStride == 1) {
             for (y in 0 until cropH) {
                 val srcOffset = (sensorCrop.top + y) * rowStride + sensorCrop.left
@@ -226,11 +259,13 @@ object RoiCropper {
         val outH = (((sensorCropHeight * safeScale).roundToInt()).coerceAtLeast(2) / 2) * 2
         if (outW < 2 || outH < 2) return null
 
-        val lut = buildContrastStretchLut(croppedY, sensorCropWidth, sensorCropHeight)
+        val scratch = scratch()
+        val lut = buildContrastStretchLut(croppedY, sensorCropWidth, sensorCropHeight, scratch)
 
-        val x0Arr = IntArray(outW)
-        val x1Arr = IntArray(outW)
-        val wxArr = IntArray(outW)
+        scratch.ensureAxisMaps(outW)
+        val x0Arr = scratch.x0Arr
+        val x1Arr = scratch.x1Arr
+        val wxArr = scratch.wxArr
         val maxSrcX = (sensorCropWidth - 1).toFloat()
         for (dx in 0 until outW) {
             val srcX = ((dx + 0.5f) * sensorCropWidth / outW - 0.5f).coerceIn(0f, maxSrcX)
@@ -473,9 +508,11 @@ object RoiCropper {
     private fun buildContrastStretchLut(
         croppedY: ByteArray,
         width: Int,
-        height: Int
+        height: Int,
+        scratch: ScratchBuffers
     ): IntArray {
-        val hist = IntArray(256)
+        val hist = scratch.hist
+        Arrays.fill(hist, 0)
         val stepX = if (width >= 16) 4 else 1
         val stepY = if (height >= 16) 4 else 1
         var total = 0
@@ -491,7 +528,7 @@ object RoiCropper {
             y += stepY
         }
 
-        if (total <= 0) return IntArray(256) { it }
+        if (total <= 0) return IDENTITY_LUT
 
         val targetTail = (total * 0.02f).roundToInt().coerceAtLeast(1)
         var acc = 0
@@ -515,7 +552,7 @@ object RoiCropper {
 
         val span = p98 - p2
         if (span < 12 || span >= 224) {
-            return IntArray(256) { it }
+            return IDENTITY_LUT
         }
 
         val gain = (224f / span.toFloat()).coerceIn(1.0f, 2.0f)
@@ -524,10 +561,12 @@ object RoiCropper {
         val newMax = (newMin + targetSpan).coerceAtMost(242f)
         val outSpan = (newMax - newMin).coerceAtLeast(1f)
 
-        return IntArray(256) { v ->
+        val lut = scratch.stretchLut
+        for (v in 0..255) {
             val mapped = newMin + ((v - p2) * outSpan / span.toFloat())
-            mapped.roundToInt().coerceIn(0, 255)
+            lut[v] = mapped.roundToInt().coerceIn(0, 255)
         }
+        return lut
     }
 
     private fun normalizeRotation(rotationDegrees: Int): Int {

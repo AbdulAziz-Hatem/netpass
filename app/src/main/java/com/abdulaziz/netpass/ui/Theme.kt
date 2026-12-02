@@ -11,31 +11,60 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-val PrimaryIndigo = Color(0xFF4F46E5)
-val PrimaryIndigoDark = Color(0xFF6366F1)
+val PrimaryIndigo = Color(0xFF312E81)
+val PrimaryIndigoDark = Color(0xFFD6DEFF)
 val EmeraldGreen = Color(0xFF10B981)
-val CrimsonRed = Color(0xFFEF4444)
+val EmeraldGreenAccessible = Color(0xFF065F46)
+val EmeraldGreenDark = Color(0xFF6EE7B7)
+val CrimsonRed = Color(0xFF7F1D1D)
+val CrimsonRedDark = Color(0xFFFECACA)
 
 private val DarkColorScheme = darkColorScheme(
     primary = PrimaryIndigoDark,
-    secondary = EmeraldGreen,
-    error = CrimsonRed,
+    onPrimary = Color(0xFF0F172A),
+    secondary = EmeraldGreenDark,
+    onSecondary = Color(0xFF06281E),
+    secondaryContainer = Color(0xFF064E3B),
+    onSecondaryContainer = Color(0xFFECFDF5),
+    error = CrimsonRedDark,
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF7F1D1D),
+    onErrorContainer = Color(0xFFFEF2F2),
     background = Color(0xFF0F172A),
-    surface = Color(0xFF1E293B),
-    onPrimary = Color.White,
     onBackground = Color(0xFFF8FAFC),
-    onSurface = Color(0xFFF8FAFC)
+    surface = Color(0xFF1E293B),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF253349),
+    onSurfaceVariant = Color(0xFFE2E8F0),
+    surfaceContainerLowest = Color(0xFF0F172A),
+    surfaceContainerLow = Color(0xFF162032),
+    surfaceContainer = Color(0xFF1E293B),
+    surfaceContainerHigh = Color(0xFF253349),
+    surfaceContainerHighest = Color(0xFF2C3B54)
 )
 
 private val LightColorScheme = lightColorScheme(
     primary = PrimaryIndigo,
-    secondary = EmeraldGreen,
-    error = CrimsonRed,
-    background = Color(0xFFF8FAFC),
-    surface = Color(0xFFFFFFFF),
     onPrimary = Color.White,
+    secondary = EmeraldGreenAccessible,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFECFDF5),
+    onSecondaryContainer = Color(0xFF064E3B),
+    error = CrimsonRed,
+    onError = Color.White,
+    errorContainer = Color(0xFFFEF2F2),
+    onErrorContainer = Color(0xFF7F1D1D),
+    background = Color(0xFFF8FAFC),
     onBackground = Color(0xFF0F172A),
-    onSurface = Color(0xFF0F172A)
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFF1F5F9),
+    onSurfaceVariant = Color(0xFF334155),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF8FAFC),
+    surfaceContainer = Color(0xFFF1F5F9),
+    surfaceContainerHigh = Color(0xFFE8EEF5),
+    surfaceContainerHighest = Color(0xFFE2E8F0)
 )
 
 @Composable

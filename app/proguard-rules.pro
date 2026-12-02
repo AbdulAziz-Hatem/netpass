@@ -10,14 +10,10 @@
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
 
-# CameraX Core & Lifecycle (consumer ProGuard rules are shipped in CameraX AARs)
--dontwarn androidx.camera.**
-
 # NetPass Models
 -keep class com.abdulaziz.netpass.model.** { *; }
 
-# OkHttp & Coroutines
+# OkHttp & Coroutines (CameraX and Coroutines ship their own consumer rules)
 -keepattributes *Annotation*
 -dontwarn okio.**
 -dontwarn okhttp3.**
--dontwarn kotlinx.coroutines.**

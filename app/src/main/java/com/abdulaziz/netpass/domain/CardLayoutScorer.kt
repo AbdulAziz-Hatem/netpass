@@ -89,14 +89,7 @@ object CardLayoutScorer {
         val targetLines = targetClusterIndices.map { lines[it] }
         val cardBounds = computeBounds(targetLines)
 
-        val maxHeroDigitHeight = computeMaxHeroDigitHeight(
-            lines = lines,
-            targetIndices = targetClusterIndices,
-            frameWidth = frameWidth,
-            minLen = safeMin,
-            maxLen = safeMax
-        )
-
+        val wideCandidatesByLine = ArrayList<List<String>>(lines.size)
         val extractedByLine = HashMap<Int, List<String>>(lines.size)
         val targetPinVerticalCenters = HashMap<String, MutableList<Int>>()
         var hasBrightCandidateInCluster = false
@@ -104,13 +97,15 @@ object CardLayoutScorer {
         for (index in lines.indices) {
             val line = lines[index]
             val lineHeight = (line.bottom - line.top).coerceAtLeast(0)
-            val candidates = VoucherValidator.extractCandidatesFromSegments(
+            val wideCandidates = VoucherValidator.extractCandidatesFromSegments(
                 lineText = line.text,
                 elements = line.elements,
                 lineHeight = lineHeight,
-                minLen = safeMin,
-                maxLen = safeMax
+                minLen = VoucherValidator.MIN_ALLOWED_LENGTH,
+                maxLen = VoucherValidator.MAX_ALLOWED_LENGTH
             )
+            wideCandidatesByLine.add(wideCandidates)
+            val candidates = wideCandidates.filter { it.length in safeMin..safeMax }
             extractedByLine[index] = candidates
 
             if (index in targetClusterIndices) {
@@ -127,6 +122,15 @@ object CardLayoutScorer {
                 }
             }
         }
+
+        val maxHeroDigitHeight = computeMaxHeroDigitHeight(
+            lines = lines,
+            targetIndices = targetClusterIndices,
+            wideCandidatesByLine = wideCandidatesByLine,
+            frameWidth = frameWidth,
+            minLen = safeMin,
+            maxLen = safeMax
+        )
 
         val duplicateConfirmedPins = targetPinVerticalCenters
             .filterValues { centers ->
@@ -154,7 +158,7 @@ object CardLayoutScorer {
             if (!isOuterNeighbor && isEdgeClipped && maxHeroDigitHeight > 0 &&
                 lineHeight >= HERO_HEIGHT_RATIO * maxHeroDigitHeight &&
                 candidates.isEmpty() &&
-                hasClippedHeroDigitFragment(line, lineHeight, safeMax)
+                hasClippedHeroDigitFragment(line.text, wideCandidatesByLine[index])
             ) {
                 val candidateClipped = ClippedHeroSignal(
                     box = lineBox,
@@ -241,12 +245,12 @@ object CardLayoutScorer {
                     }
                 }
 
-                if (!isOuterNeighbor && pin in duplicateConfirmedPins) {
-                    score += 65
+                if (pin.startsWith("0000") || VoucherValidator.isLikelySerialToken(line.text, pin)) {
+                    continue
                 }
 
-                if (VoucherValidator.isLikelySerialToken(line.text, pin)) {
-                    score -= 160
+                if (!isOuterNeighbor && pin in duplicateConfirmedPins) {
+                    score += 65
                 }
 
                 if (isOuterNeighbor) {
@@ -281,7 +285,9 @@ object CardLayoutScorer {
             .filter {
                 !it.isOuterNeighbor &&
                     it.candidate.isEdgeClipped &&
+                    it.candidate.score > 0 &&
                     !VoucherValidator.isLikelyDenomination(it.candidate.pin) &&
+                    !VoucherValidator.isLikelyPhone(it.candidate.pin) &&
                     !VoucherValidator.isLikelySerialToken(lines[it.lineIndex].text, it.candidate.pin)
             }
             .filter { clipped ->
@@ -425,6 +431,7 @@ object CardLayoutScorer {
     private fun computeMaxHeroDigitHeight(
         lines: List<ObservedLine>,
         targetIndices: Set<Int>,
+        wideCandidatesByLine: List<List<String>>,
         frameWidth: Int,
         minLen: Int,
         maxLen: Int
@@ -438,20 +445,16 @@ object CardLayoutScorer {
             val lineHeight = (line.bottom - line.top).coerceAtLeast(0)
             if (lineHeight <= 0) continue
 
-            val candidates = VoucherValidator.extractCandidatesFromSegments(
-                lineText = line.text,
-                elements = line.elements,
-                lineHeight = lineHeight,
-                minLen = requiredHeroLen,
-                maxLen = scanMaxLen
-            ).filter { candidate ->
-                !VoucherValidator.isLikelyDenomination(candidate) &&
+            val wideCandidates = wideCandidatesByLine[index]
+            val hasFullHeroToken = wideCandidates.any { candidate ->
+                candidate.length in requiredHeroLen..scanMaxLen &&
+                    !VoucherValidator.isLikelyDenomination(candidate) &&
                     !VoucherValidator.isLikelySerialToken(line.text, candidate)
             }
 
-            val hasHeroToken = candidates.isNotEmpty() || (
+            val hasHeroToken = hasFullHeroToken || (
                 isLineEdgeClipped(line, frameWidth) &&
-                    hasClippedHeroDigitFragment(line, lineHeight, scanMaxLen)
+                    hasClippedHeroDigitFragment(line.text, wideCandidates)
                 )
 
             if (hasHeroToken && lineHeight > maxHeight) {
@@ -463,21 +466,13 @@ object CardLayoutScorer {
     }
 
     private fun hasClippedHeroDigitFragment(
-        line: ObservedLine,
-        lineHeight: Int,
-        maxLen: Int
+        lineText: String,
+        wideCandidates: List<String>
     ): Boolean {
-        val clippedCandidates = VoucherValidator.extractCandidatesFromSegments(
-            lineText = line.text,
-            elements = line.elements,
-            lineHeight = lineHeight,
-            minLen = VoucherValidator.MIN_ALLOWED_LENGTH,
-            maxLen = maxOf(maxLen, VoucherValidator.MAX_ALLOWED_LENGTH)
-        ).filter { candidate ->
+        return wideCandidates.any { candidate ->
             !VoucherValidator.isLikelyDenomination(candidate) &&
-                !VoucherValidator.isLikelySerialToken(line.text, candidate)
+                !VoucherValidator.isLikelySerialToken(lineText, candidate)
         }
-        return clippedCandidates.isNotEmpty()
     }
 
     private fun isLineEdgeClipped(line: ObservedLine, frameWidth: Int): Boolean {

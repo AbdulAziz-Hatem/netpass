@@ -2,6 +2,7 @@ package com.abdulaziz.netpass.camera
 
 import android.content.Context
 import android.graphics.ImageFormat
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.camera.core.ExperimentalGetImage
@@ -54,7 +55,7 @@ class VoucherAnalyzer(
     private var minFrameIntervalMs = ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS
 
     @Volatile
-    private var lastAnalyzedFrameTime = 0L
+    private var lastAnalyzedFrameTime = -ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS
 
     @Volatile
     private var lastRadarLevel = RadarLevel.IDLE
@@ -75,6 +76,7 @@ class VoucherAnalyzer(
 
     fun stop() {
         isAnalyzing.set(false)
+        isInstantCaptureRequested.set(false)
     }
 
     fun close() {
@@ -93,12 +95,15 @@ class VoucherAnalyzer(
 
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(imageProxy: ImageProxy) {
-        val now = System.currentTimeMillis()
-        val instantRequested = isInstantCaptureRequested.get()
+        val now = SystemClock.elapsedRealtime()
+        if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get()) {
+            isInstantCaptureRequested.set(false)
+            imageProxy.close()
+            return
+        }
 
-        if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get() ||
-            (!instantRequested && now - lastAnalyzedFrameTime < minFrameIntervalMs)
-        ) {
+        val instantRequested = isInstantCaptureRequested.getAndSet(false)
+        if (!instantRequested && now - lastAnalyzedFrameTime < minFrameIntervalMs) {
             imageProxy.close()
             return
         }
@@ -154,6 +159,7 @@ class VoucherAnalyzer(
                         frameWidth = frameWidth,
                         frameHeight = frameHeight,
                         averageLuma = averageLuma,
+                        instantRequested = instantRequested,
                         releaseFrame = releaseFrame
                     )
                 }
@@ -178,54 +184,60 @@ class VoucherAnalyzer(
         frameWidth: Int,
         frameHeight: Int,
         averageLuma: Int?,
+        instantRequested: Boolean,
         releaseFrame: () -> Unit
     ) {
         if (!isAnalyzing.get() || hasDispatchedPin.get() || isCloseRequested.get()) {
+            isInstantCaptureRequested.set(false)
             releaseFrame()
             return
         }
 
-        val isInstant = isInstantCaptureRequested.getAndSet(false)
-        val pass1Lines = buildObservedLines(
-            visionText = visionText,
-            imageProxy = imageProxy,
-            rotation = rotation,
-            crop = null,
-            fullUprightW = frameWidth,
-            fullUprightH = frameHeight
-        )
-        val pass1Eval = CardLayoutScorer.scoreFrame(
-            lines = pass1Lines,
-            frameWidth = frameWidth,
-            frameHeight = frameHeight,
-            minLen = currentMinLen,
-            maxLen = currentMaxLen
-        )
-        val pass1FallbackAnchor = pass1Eval.fallbackAnchor ?: selectFallbackAnchorBox(visionText)
-
-        val shouldRunPass2 = pass1Eval.bestCandidate == null &&
-            !pass1Eval.hasClippedHeroCandidate &&
-            (isInstant || (visionText.textBlocks.isNotEmpty() &&
-                isAnchorNearCenter(pass1FallbackAnchor, frameWidth, frameHeight))) &&
-            mediaFormat == ImageFormat.YUV_420_888
-
-        if (shouldRunPass2 && !isRecognizerClosed.get()) {
-            val startedPass2 = tryStartPass2(
+        var handoffToPass2 = false
+        try {
+            val isInstant = instantRequested || isInstantCaptureRequested.getAndSet(false)
+            val pass1Lines = buildObservedLines(
+                visionText = visionText,
                 imageProxy = imageProxy,
-                pass1VisionText = visionText,
-                pass1Eval = pass1Eval,
-                pass1FallbackAnchor = pass1FallbackAnchor,
                 rotation = rotation,
+                crop = null,
+                fullUprightW = frameWidth,
+                fullUprightH = frameHeight
+            )
+            val pass1Eval = CardLayoutScorer.scoreFrame(
+                lines = pass1Lines,
                 frameWidth = frameWidth,
                 frameHeight = frameHeight,
-                averageLuma = averageLuma,
-                isInstant = isInstant,
-                releaseFrame = releaseFrame
+                minLen = currentMinLen,
+                maxLen = currentMaxLen
             )
-            if (startedPass2) return
-        }
+            val pass1FallbackAnchor = pass1Eval.fallbackAnchor ?: selectFallbackAnchorBox(visionText)
 
-        try {
+            val shouldRunPass2 = pass1Eval.bestCandidate == null &&
+                !pass1Eval.hasClippedHeroCandidate &&
+                (isInstant || (visionText.textBlocks.isNotEmpty() &&
+                    isAnchorNearCenter(pass1FallbackAnchor, frameWidth, frameHeight))) &&
+                mediaFormat == ImageFormat.YUV_420_888
+
+            if (shouldRunPass2 && !isRecognizerClosed.get()) {
+                val startedPass2 = tryStartPass2(
+                    imageProxy = imageProxy,
+                    pass1VisionText = visionText,
+                    pass1Eval = pass1Eval,
+                    pass1FallbackAnchor = pass1FallbackAnchor,
+                    rotation = rotation,
+                    frameWidth = frameWidth,
+                    frameHeight = frameHeight,
+                    averageLuma = averageLuma,
+                    isInstant = isInstant,
+                    releaseFrame = releaseFrame
+                )
+                if (startedPass2) {
+                    handoffToPass2 = true
+                    return
+                }
+            }
+
             handleEvaluationResult(
                 evaluation = pass1Eval,
                 fallbackAnchor = pass1FallbackAnchor,
@@ -236,7 +248,9 @@ class VoucherAnalyzer(
                 isInstant = isInstant
             )
         } finally {
-            releaseFrame()
+            if (!handoffToPass2) {
+                releaseFrame()
+            }
         }
     }
 
@@ -384,7 +398,7 @@ class VoucherAnalyzer(
             evaluation.fallbackAnchor ?: fallbackAnchor
         }
 
-        val frameNow = System.currentTimeMillis()
+        val frameNow = SystemClock.elapsedRealtime()
         val decision = synchronized(guidanceEngine) {
             guidanceEngine.onFrame(
                 FrameAnalysisInput(
@@ -406,7 +420,7 @@ class VoucherAnalyzer(
         if (decision.radarLevel != lastRadarLevel) {
             lastRadarLevel = decision.radarLevel
             mainExecutor.execute {
-                if (isAnalyzing.get() && !hasDispatchedPin.get()) {
+                if (isAnalyzing.get() && !hasDispatchedPin.get() && !isCloseRequested.get()) {
                     onRadarLevelChanged(decision.radarLevel)
                 }
             }
@@ -414,7 +428,7 @@ class VoucherAnalyzer(
 
         if (decision.shouldTriggerLowLightTorch) {
             mainExecutor.execute {
-                if (isAnalyzing.get() && !hasDispatchedPin.get()) {
+                if (isAnalyzing.get() && !hasDispatchedPin.get() && !isCloseRequested.get()) {
                     onLowLightDetected()
                 }
             }
@@ -422,7 +436,7 @@ class VoucherAnalyzer(
 
         if (decision.shouldRequestOnDemandFocus) {
             mainExecutor.execute {
-                if (isAnalyzing.get() && !hasDispatchedPin.get()) {
+                if (isAnalyzing.get() && !hasDispatchedPin.get() && !isCloseRequested.get()) {
                     onRequestFocus()
                 }
             }
@@ -439,7 +453,7 @@ class VoucherAnalyzer(
 
         decision.guidanceEvent?.let { event ->
             mainExecutor.execute {
-                if (!hasDispatchedPin.get() &&
+                if (!hasDispatchedPin.get() && !isCloseRequested.get() &&
                     (isAnalyzing.get() || event == ScanGuidanceEvent.IdleTimeout)
                 ) {
                     onGuidanceEvent(event)
@@ -598,10 +612,14 @@ class VoucherAnalyzer(
     private fun CardBox.toBoundingBox(): BoundingBox = BoundingBox(left, top, right, bottom)
 
     private fun dispatchFinalPin(pin: String) {
+        if (isCloseRequested.get()) return
         if (hasDispatchedPin.compareAndSet(false, true)) {
             isAnalyzing.set(false)
+            isInstantCaptureRequested.set(false)
             mainExecutor.execute {
-                onPinDetected(pin)
+                if (!isCloseRequested.get()) {
+                    onPinDetected(pin)
+                }
             }
         }
     }

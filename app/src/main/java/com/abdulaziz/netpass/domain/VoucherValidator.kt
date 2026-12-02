@@ -12,7 +12,7 @@ object VoucherValidator {
     private val DATE_SPLIT_REGEX = Regex("""\s*[/-]\s*""")
     private val WHITESPACE_SPLIT_REGEX = Regex("""\s+""")
     private val SERIAL_LABEL_PREFIX_REGEX = Regex(
-        """(?i)(?<![A-Za-z0-9\u0600-\u06FF])(?:#|no\s*(?::|\.)|s\s*/\s*n\s*(?::|\.)?|sn\s*(?::|\.)?|id\s*(?::|\.)|serial\s*(?:no\.?|#)?\s*(?::|\.)?|رقم\s*(?:التسلسل|تسلسلي|السيريال)\s*(?::|\.)?|تسلسلي\s*(?::|\.)?|سيريال\s*(?::|\.)?)[\s|\[\]]*"""
+        """(?i)(?<![A-Za-z0-9\u0600-\u06FF])(?:#|no\s*(?::|\.)|s\s*/\s*n\s*(?::|\.)?|sn\s*(?::|\.)?|barcode\s*(?::|\.)?|id\s*(?::|\.)|serial\s*(?:no\.?|#)?\s*(?::|\.)?|رقم\s*(?:التسلسل|تسلسلي|السيريال|الباركود)\s*(?::|\.)?|تسلسلي\s*(?::|\.)?|سيريال\s*(?::|\.)?|باركود\s*(?::|\.)?)[\s|\[\]]*"""
     )
 
     private val YEMEN_MOBILE_REGEX = Regex("""^(?:77|78|73|71|70)\d{7}$""")
@@ -115,12 +115,6 @@ object VoucherValidator {
         return clean.toCharArray().joinToString(sep)
     }
 
-    fun cleanOcrMistakes(text: String): String {
-        val asciiDigitsPreserved = convertEasternDigitsPreservingText(text)
-        val borderCleaned = stripBorderArtifacts(asciiDigitsPreserved)
-        return repairMixedDigitTokens(borderCleaned)
-    }
-
     fun isLikelyDenomination(digits: String): Boolean {
         val normalized = convertEasternDigitsPreservingText(digits).trim()
         return normalized in ROUND_DENOMINATIONS
@@ -199,13 +193,17 @@ object VoucherValidator {
             return -999
         }
 
+        if (candidate.startsWith("0000") || isLikelySerialToken(lineText, candidate)) {
+            return -999
+        }
+
         var score = 100
 
         if (isLikelyPhone(candidate)) {
             score -= 150
         }
 
-        if (candidate.startsWith("0000") || candidate.startsWith("000")) {
+        if (candidate.startsWith("000")) {
             score -= 160
         }
 
@@ -219,7 +217,6 @@ object VoucherValidator {
         val hasNegativeLineKeyword = NEGATIVE_CONTEXT_KEYWORDS.any { lowerLine.contains(it) }
         when {
             hasNegativeLineKeyword -> score -= 120
-            isLikelySerialToken(lineText, candidate) -> score -= 120
             NEGATIVE_CONTEXT_KEYWORDS.any { lowerBlock.contains(it) } -> score -= 50
         }
 
@@ -257,7 +254,7 @@ object VoucherValidator {
         val repaired = repairMixedDigitTokens(borderStripped)
 
         return extractCandidatesFromRepairedText(repaired)
-            .filter { isValidPin(it, safeMin, safeMax) }
+            .filter { isValidPin(it, safeMin, safeMax) && !isLikelySerialToken(lineText, it) }
     }
 
     fun extractCandidatesFromSegments(
@@ -315,7 +312,7 @@ object VoucherValidator {
         }
 
         return mergeSegmentPieces(pieces, lineHeight)
-            .filter { isValidPin(it, safeMin, safeMax) }
+            .filter { isValidPin(it, safeMin, safeMax) && !isLikelySerialToken(lineText, it) }
     }
 
     private fun emitBetweenPiece(
@@ -339,7 +336,7 @@ object VoucherValidator {
     ) {
         if (!cleaned.any { it in '0'..'9' }) {
             val trimmed = cleaned.trim()
-            if (trimmed.isNotEmpty() && trimmed.all { it in setOf('-', '_', '.', ':') }) {
+            if (trimmed.isNotEmpty() && trimmed.all { it == '-' || it == '_' || it == '.' || it == ':' }) {
                 pieces.add(SegmentPiece.HardSep(element))
             } else {
                 pieces.add(SegmentPiece.Break)
