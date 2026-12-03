@@ -35,10 +35,7 @@ class FeedbackManager(
         appContext.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
     private val audioManager =
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private val tonePlayer = PcmTonePlayer(
-        context = appContext,
-        isScreenReaderActive = { isScreenReaderActive }
-    )
+    private val tonePlayer = PcmTonePlayer(appContext)
     private val hapticHelper = HapticHelper(appContext)
 
     @Volatile

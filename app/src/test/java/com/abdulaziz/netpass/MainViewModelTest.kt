@@ -1,7 +1,5 @@
 package com.abdulaziz.netpass
 
-import android.media.AudioAttributes
-import android.os.Build
 import com.abdulaziz.netpass.camera.MoveDirection
 import com.abdulaziz.netpass.camera.RadarLevel
 import com.abdulaziz.netpass.camera.ScanGuidanceEvent
@@ -329,55 +327,89 @@ class MainViewModelTest {
     }
 
     @Test
-    fun pcmTonePlayer_selectAudioUsage_prefersMediaAndFallsBackToAccessibilityWhenMutedOrLowWithScreenReader() {
+    fun pcmTonePlayer_encodeWav_writesValidLittleEndianPcmHeaderAndSamples() {
+        val samples = shortArrayOf(0, 16384, -16384, 32767, -32768)
+        val wav = PcmTonePlayer.encodeWav(samples, sampleRate = 44100)
+
+        assertEquals(44 + samples.size * 2, wav.size)
+        assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+        assertEquals("fmt ", String(wav, 12, 4, Charsets.US_ASCII))
+        assertEquals("data", String(wav, 36, 4, Charsets.US_ASCII))
+
+        fun readLeInt(offset: Int): Int =
+            (wav[offset].toInt() and 0xFF) or
+                ((wav[offset + 1].toInt() and 0xFF) shl 8) or
+                ((wav[offset + 2].toInt() and 0xFF) shl 16) or
+                ((wav[offset + 3].toInt() and 0xFF) shl 24)
+
+        fun readLeShort(offset: Int): Short =
+            (((wav[offset + 1].toInt() and 0xFF) shl 8) or (wav[offset].toInt() and 0xFF)).toShort()
+
+        assertEquals(36 + samples.size * 2, readLeInt(4))
+        assertEquals(16, readLeInt(16))
+        assertEquals(1.toShort(), readLeShort(20)) // PCM format
+        assertEquals(1.toShort(), readLeShort(22)) // Mono
+        assertEquals(44100, readLeInt(24))
+        assertEquals(88200, readLeInt(28))
+        assertEquals(2.toShort(), readLeShort(32))
+        assertEquals(16.toShort(), readLeShort(34))
+        assertEquals(samples.size * 2, readLeInt(40))
+
+        for (i in samples.indices) {
+            assertEquals(samples[i], readLeShort(44 + i * 2))
+        }
+    }
+
+    @Test
+    fun pcmTonePlayer_createToneWavBytes_generatesValidNonEmptyWavsForAllTones() {
+        for (tone in PcmTonePlayer.Tone.entries) {
+            val wav = PcmTonePlayer.createToneWavBytes(tone)
+            assertTrue("Expected WAV bytes > 44 for ${tone.name}", wav.size > 44)
+            assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+            assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+        }
+    }
+
+    @Test
+    fun pcmTonePlayer_selectPendingTone_doesNotStackRadarTicksOrOverwriteOutcomeTones() {
+        // Radar ticks replace older radar ticks without queuing
         assertEquals(
-            AudioAttributes.USAGE_MEDIA,
-            PcmTonePlayer.selectAudioUsage(
-                musicVolume = 8,
-                maxMusicVolume = 15,
-                accessibilityVolume = 8,
-                isScreenReaderActive = true,
-                sdkInt = Build.VERSION_CODES.TIRAMISU
+            PcmTonePlayer.Tone.RADAR_NEAR,
+            PcmTonePlayer.selectPendingTone(
+                PcmTonePlayer.Tone.RADAR_IDLE,
+                PcmTonePlayer.Tone.RADAR_NEAR
+            )
+        )
+        // Outcome cues supersede queued radar ticks
+        assertEquals(
+            PcmTonePlayer.Tone.SUCCESS,
+            PcmTonePlayer.selectPendingTone(
+                PcmTonePlayer.Tone.RADAR_NEAR,
+                PcmTonePlayer.Tone.SUCCESS
+            )
+        )
+        // Lower-priority radar ticks never overwrite pending SUCCESS or ERROR
+        assertEquals(
+            PcmTonePlayer.Tone.SUCCESS,
+            PcmTonePlayer.selectPendingTone(
+                PcmTonePlayer.Tone.SUCCESS,
+                PcmTonePlayer.Tone.RADAR_NEAR
             )
         )
         assertEquals(
-            AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
-            PcmTonePlayer.selectAudioUsage(
-                musicVolume = 0,
-                maxMusicVolume = 15,
-                accessibilityVolume = 6,
-                isScreenReaderActive = false,
-                sdkInt = Build.VERSION_CODES.O
+            PcmTonePlayer.Tone.ERROR,
+            PcmTonePlayer.selectPendingTone(
+                PcmTonePlayer.Tone.ERROR,
+                PcmTonePlayer.Tone.HOLD_STILL
             )
         )
+        // Equal-priority newer outcome tone supersedes older one
         assertEquals(
-            AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
-            PcmTonePlayer.selectAudioUsage(
-                musicVolume = 2,
-                maxMusicVolume = 15,
-                accessibilityVolume = 9,
-                isScreenReaderActive = true,
-                sdkInt = Build.VERSION_CODES.TIRAMISU
-            )
-        )
-        assertEquals(
-            AudioAttributes.USAGE_MEDIA,
-            PcmTonePlayer.selectAudioUsage(
-                musicVolume = 2,
-                maxMusicVolume = 15,
-                accessibilityVolume = 9,
-                isScreenReaderActive = false,
-                sdkInt = Build.VERSION_CODES.TIRAMISU
-            )
-        )
-        assertEquals(
-            AudioAttributes.USAGE_MEDIA,
-            PcmTonePlayer.selectAudioUsage(
-                musicVolume = 0,
-                maxMusicVolume = 15,
-                accessibilityVolume = 0,
-                isScreenReaderActive = true,
-                sdkInt = Build.VERSION_CODES.TIRAMISU
+            PcmTonePlayer.Tone.ERROR,
+            PcmTonePlayer.selectPendingTone(
+                PcmTonePlayer.Tone.SUCCESS,
+                PcmTonePlayer.Tone.ERROR
             )
         )
     }
