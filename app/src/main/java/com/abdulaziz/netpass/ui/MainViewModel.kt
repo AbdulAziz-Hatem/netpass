@@ -382,6 +382,7 @@ class MainViewModel(
             _uiState.update {
                 it.copy(
                     isScanning = false,
+                    isCameraSleeping = false,
                     torchEnabled = false,
                     currentZoom = 1.0f,
                     radarLevel = RadarLevel.IDLE,
@@ -394,6 +395,7 @@ class MainViewModel(
             it.copy(
                 pinText = detectedPin,
                 isScanning = false,
+                isCameraSleeping = false,
                 torchEnabled = false,
                 currentZoom = 1.0f,
                 radarLevel = RadarLevel.IDLE,

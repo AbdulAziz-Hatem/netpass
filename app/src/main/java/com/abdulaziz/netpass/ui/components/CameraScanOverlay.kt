@@ -41,7 +41,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,7 +79,6 @@ fun CameraScanOverlay(
     modifier: Modifier = Modifier
 ) {
     val closeDesc = stringResource(R.string.cd_close_camera)
-    val resumeDesc = stringResource(R.string.cd_resume_camera)
     val zoomDesc = if (zoomRatio >= 1.8f) {
         stringResource(R.string.cd_zoom_macro_active)
     } else {
@@ -132,11 +130,8 @@ fun CameraScanOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFF0F172A))
-                    .clickable(onClick = onResumeFromSleep)
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        contentDescription = resumeDesc
-                    }
+                    .clickable(role = Role.Button, onClick = onResumeFromSleep)
+                    .semantics(mergeDescendants = true) {}
                     .padding(horizontal = 28.dp),
                 contentAlignment = Alignment.Center
             ) {

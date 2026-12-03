@@ -127,7 +127,6 @@
     <string name="msg_idle_timeout">تم إيقاف الكاميرا مؤقتاً لتوفير البطارية، اضغط للاستئناف.</string>
     <string name="btn_resume_camera">استئناف الكاميرا</string>
     <string name="camera_sleep_hint">متوقفة مؤقتاً لتوفير البطارية. اضغط في أي مكان للاستئناف.</string>
-    <string name="cd_resume_camera">استئناف الكاميرا</string>
     <string name="msg_instant_capture_start">جارٍ الالتقاط، اثبت</string>
     <string name="msg_instant_capture_empty">لم يُقرأ الكود، حرّك الكرت</string>
     <string name="msg_guide_place_card">ضع الكرت أمام الكاميرا</string>
