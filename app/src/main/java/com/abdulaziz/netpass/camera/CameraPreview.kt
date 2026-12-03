@@ -25,20 +25,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "CameraPreview"
+private val OCR_ANALYSIS_TARGET_SIZE = Size(1280, 720)
 
 @Composable
 fun CameraPreview(
+    isCameraSleeping: Boolean,
     torchEnabled: Boolean,
     zoomRatio: Float,
     instantCaptureTrigger: Int,
+    userInteractionTrigger: Int,
     radarEnabled: Boolean,
     radarLevel: RadarLevel,
     minLen: Int,
@@ -84,6 +89,12 @@ fun CameraPreview(
         analyzer.updateBounds(minLen, maxLen)
     }
 
+    LaunchedEffect(userInteractionTrigger) {
+        if (userInteractionTrigger > 0) {
+            analyzer.notifyUserInteraction()
+        }
+    }
+
     LaunchedEffect(instantCaptureTrigger) {
         if (instantCaptureTrigger > 0) {
             focusRequestToken++
@@ -91,8 +102,39 @@ fun CameraPreview(
         }
     }
 
-    LaunchedEffect(focusRequestToken, camera) {
-        if (focusRequestToken <= 0) return@LaunchedEffect
+    LaunchedEffect(isCameraSleeping, cameraProviderInstance, previewViewRef) {
+        val provider = cameraProviderInstance ?: return@LaunchedEffect
+        val pView = previewViewRef ?: return@LaunchedEffect
+        if (isCameraSleeping) {
+            try {
+                camera?.let { cam ->
+                    if (cam.cameraInfo.hasFlashUnit()) {
+                        cam.cameraControl.enableTorch(false)
+                    }
+                }
+                provider.unbindAll()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed unbinding camera during Auto-Sleep", e)
+            }
+            camera = null
+            pView.keepScreenOn = false
+            analyzer.stop()
+        } else if (camera == null && !isDisposed.get() && !cameraExecutor.isShutdown) {
+            analyzer.resetSession()
+            pView.keepScreenOn = true
+            camera = bindCameraUseCases(
+                cameraProvider = provider,
+                previewView = pView,
+                lifecycleOwner = lifecycleOwner,
+                cameraExecutor = cameraExecutor,
+                analyzer = analyzer,
+                initialZoomRatio = currentZoomRatio
+            )
+        }
+    }
+
+    LaunchedEffect(focusRequestToken, camera, isCameraSleeping) {
+        if (focusRequestToken <= 0 || isCameraSleeping) return@LaunchedEffect
         try {
             val cam = camera ?: return@LaunchedEffect
             val pView = previewViewRef ?: return@LaunchedEffect
@@ -114,7 +156,8 @@ fun CameraPreview(
         }
     }
 
-    LaunchedEffect(torchEnabled, camera) {
+    LaunchedEffect(torchEnabled, camera, isCameraSleeping) {
+        if (isCameraSleeping) return@LaunchedEffect
         try {
             camera?.let { cam ->
                 if (cam.cameraInfo.hasFlashUnit()) {
@@ -126,7 +169,8 @@ fun CameraPreview(
         }
     }
 
-    LaunchedEffect(zoomRatio, camera) {
+    LaunchedEffect(zoomRatio, camera, isCameraSleeping) {
+        if (isCameraSleeping) return@LaunchedEffect
         try {
             camera?.let { cam ->
                 val zoomState = cam.cameraInfo.zoomState.value
@@ -139,17 +183,15 @@ fun CameraPreview(
         }
     }
 
-    LaunchedEffect(radarEnabled, radarLevel, camera) {
-        if (!radarEnabled || camera == null) return@LaunchedEffect
+    LaunchedEffect(radarEnabled, radarLevel, camera, isCameraSleeping) {
+        if (!radarEnabled || camera == null || isCameraSleeping) return@LaunchedEffect
         val intervalMs = when (radarLevel) {
-            RadarLevel.IDLE -> 2800L
             RadarLevel.TRACKING_FAR -> 1400L
             RadarLevel.TRACKING_NEAR -> 750L
+            RadarLevel.IDLE,
             RadarLevel.LOCKING -> return@LaunchedEffect
         }
-        if (radarLevel != RadarLevel.IDLE) {
-            currentOnRadarPulse(radarLevel)
-        }
+        currentOnRadarPulse(radarLevel)
         while (isActive) {
             delay(intervalMs)
             currentOnRadarPulse(radarLevel)
@@ -179,7 +221,7 @@ fun CameraPreview(
         factory = { ctx ->
             val previewView = PreviewView(ctx).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
-                keepScreenOn = true
+                keepScreenOn = !isCameraSleeping
             }
             previewViewRef = previewView
             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
@@ -190,44 +232,8 @@ fun CameraPreview(
                     val cameraProvider = cameraProviderFuture.get()
                     if (isDisposed.get() || cameraExecutor.isShutdown) return@addListener
                     cameraProviderInstance = cameraProvider
-
-                    val preview = Preview.Builder().build().also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
-
-                    val analysisResolutionSelector = ResolutionSelector.Builder()
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                Size(1920, 1080),
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                            )
-                        )
-                        .build()
-
-                    val imageAnalysis = ImageAnalysis.Builder()
-                        .setResolutionSelector(analysisResolutionSelector)
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                        .also {
-                            it.setAnalyzer(cameraExecutor, analyzer)
-                        }
-
-                    if (isDisposed.get() || cameraExecutor.isShutdown) return@addListener
-                    cameraProvider.unbindAll()
-                    val boundCamera = cameraProvider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        imageAnalysis
-                    )
-                    camera = boundCamera
-
-                    val zoomState = boundCamera.cameraInfo.zoomState.value
-                    val maxZoom = zoomState?.maxZoomRatio ?: 1.0f
-                    val minZoom = zoomState?.minZoomRatio ?: 1.0f
-                    boundCamera.cameraControl.setZoomRatio(currentZoomRatio.coerceIn(minZoom, maxZoom))
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed binding CameraX use cases", e)
+                    Log.w(TAG, "Failed obtaining ProcessCameraProvider", e)
                 }
             }, ContextCompat.getMainExecutor(ctx))
 
@@ -237,4 +243,53 @@ fun CameraPreview(
             .fillMaxSize()
             .clearAndSetSemantics {}
     )
+}
+
+private fun bindCameraUseCases(
+    cameraProvider: ProcessCameraProvider,
+    previewView: PreviewView,
+    lifecycleOwner: LifecycleOwner,
+    cameraExecutor: ExecutorService,
+    analyzer: VoucherAnalyzer,
+    initialZoomRatio: Float
+): Camera? {
+    return try {
+        val preview = Preview.Builder().build().also {
+            it.surfaceProvider = previewView.surfaceProvider
+        }
+
+        val analysisResolutionSelector = ResolutionSelector.Builder()
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    OCR_ANALYSIS_TARGET_SIZE,
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build()
+
+        val imageAnalysis = ImageAnalysis.Builder()
+            .setResolutionSelector(analysisResolutionSelector)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+            .also {
+                it.setAnalyzer(cameraExecutor, analyzer)
+            }
+
+        cameraProvider.unbindAll()
+        val boundCamera = cameraProvider.bindToLifecycle(
+            lifecycleOwner,
+            CameraSelector.DEFAULT_BACK_CAMERA,
+            preview,
+            imageAnalysis
+        )
+
+        val zoomState = boundCamera.cameraInfo.zoomState.value
+        val maxZoom = zoomState?.maxZoomRatio ?: 1.0f
+        val minZoom = zoomState?.minZoomRatio ?: 1.0f
+        boundCamera.cameraControl.setZoomRatio(initialZoomRatio.coerceIn(minZoom, maxZoom))
+        boundCamera
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed binding CameraX use cases", e)
+        null
+    }
 }

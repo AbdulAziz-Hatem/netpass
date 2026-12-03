@@ -4,6 +4,7 @@ import com.abdulaziz.netpass.camera.BoundingBox
 import com.abdulaziz.netpass.camera.CandidateObservation
 import com.abdulaziz.netpass.camera.CroppedRoiNv21
 import com.abdulaziz.netpass.camera.FrameAnalysisInput
+import com.abdulaziz.netpass.camera.LumaDeltaGate
 import com.abdulaziz.netpass.camera.MoveDirection
 import com.abdulaziz.netpass.camera.RadarLevel
 import com.abdulaziz.netpass.camera.RoiCropper
@@ -121,28 +122,129 @@ class ScanGuidanceEngineTest {
     }
 
     @Test
-    fun adaptiveFpsAndIdleTimeout_reducesFrameRateWhenEmptyAndTimesOutAt60s() {
+    fun adaptiveFpsAndIdleTimeout_startsInIdleAndTimesOutAt45s() {
         val engine = ScanGuidanceEngine()
 
         val start = engine.onFrame(
             FrameAnalysisInput(1000L, width, height, false, 120, null, null)
         )
-        assertEquals(ScanGuidanceEngine.COOLDOWN_FRAME_INTERVAL_MS, start.nextMinFrameIntervalMs)
+        assertEquals(ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS, start.nextMinFrameIntervalMs)
         assertFalse(start.shouldPauseForIdleTimeout)
 
-        // After 3s empty -> drops to IDLE_FRAME_INTERVAL_MS (400ms / 2.5 FPS)
+        // At 3s empty -> stays in IDLE_FRAME_INTERVAL_MS and emits SearchingIdle once
         val idle = engine.onFrame(
             FrameAnalysisInput(4000L, width, height, false, 120, null, null)
         )
         assertEquals(ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS, idle.nextMinFrameIntervalMs)
         assertEquals(ScanGuidanceEvent.SearchingIdle, idle.guidanceEvent)
 
-        // After 60s empty -> emits IdleTimeout
+        // Before 45s empty -> must NOT time out
+        val beforeTimeout = engine.onFrame(
+            FrameAnalysisInput(45_000L, width, height, false, 120, null, null)
+        )
+        assertFalse(beforeTimeout.shouldPauseForIdleTimeout)
+
+        // At >= 45s empty -> emits IdleTimeout for Auto-Sleep
         val timeout = engine.onFrame(
-            FrameAnalysisInput(61_500L, width, height, false, 120, null, null)
+            FrameAnalysisInput(46_500L, width, height, false, 120, null, null)
         )
         assertTrue(timeout.shouldPauseForIdleTimeout)
         assertEquals(ScanGuidanceEvent.IdleTimeout, timeout.guidanceEvent)
+    }
+
+    @Test
+    fun initialPlacementPrompt_speaksOncePerSessionEvenAfterTextAppearsAndVanishes() {
+        val engine = ScanGuidanceEngine()
+
+        // First prompt fires once at EMPTY_FIRST_PROMPT_MS
+        val firstPrompt = engine.onFrame(
+            FrameAnalysisInput(3200L, width, height, false, 120, null, null)
+        )
+        assertEquals(ScanGuidanceEvent.SearchingIdle, firstPrompt.guidanceEvent)
+
+        // Long empty stretch -> NEVER repeats SearchingIdle
+        for (t in listOf(6000L, 12_000L, 20_000L, 30_000L, 40_000L)) {
+            val frame = engine.onFrame(FrameAnalysisInput(t, width, height, false, 120, null, null))
+            assertNotEquals(
+                "SearchingIdle must not repeat at t=$t",
+                ScanGuidanceEvent.SearchingIdle,
+                frame.guidanceEvent
+            )
+        }
+
+        // Transient text appears then disappears -> still must NOT repeat SearchingIdle in same session
+        engine.onFrame(FrameAnalysisInput(41_000L, width, height, true, 120, null, centeredBox))
+        val afterLost = engine.onFrame(FrameAnalysisInput(44_500L, width, height, false, 120, null, null))
+        assertNotEquals(ScanGuidanceEvent.SearchingIdle, afterLost.guidanceEvent)
+
+        // Manual resume / reset allows the initial prompt once in the new session
+        engine.reset()
+        assertNull(engine.onFrame(FrameAnalysisInput(1000L, width, height, false, 120, null, null)).guidanceEvent)
+        val afterResumePrompt = engine.onFrame(
+            FrameAnalysisInput(3200L, width, height, false, 120, null, null)
+        )
+        assertEquals(ScanGuidanceEvent.SearchingIdle, afterResumePrompt.guidanceEvent)
+    }
+
+    @Test
+    fun idleTimeout_resetsDeadlineWhenTextDetectedOrUserInteracts() {
+        val engine = ScanGuidanceEngine()
+        assertFalse(
+            engine.onFrame(FrameAnalysisInput(1000L, width, height, false, 120, null, null)).shouldPauseForIdleTimeout
+        )
+
+        // User interacts at 35s (e.g. toggles zoom/torch) -> resets 45s countdown to 80s
+        engine.notifyUserInteraction(35_000L)
+        assertFalse(
+            engine.onFrame(FrameAnalysisInput(79_000L, width, height, false, 120, null, null)).shouldPauseForIdleTimeout
+        )
+
+        // Card text seen at 79_500ms -> resets 45s countdown again to 124_500ms
+        engine.onFrame(FrameAnalysisInput(79_500L, width, height, true, 120, null, centeredBox))
+        assertFalse(
+            engine.onFrame(FrameAnalysisInput(123_000L, width, height, false, 120, null, null)).shouldPauseForIdleTimeout
+        )
+
+        val timeout = engine.onFrame(FrameAnalysisInput(125_000L, width, height, false, 120, null, null))
+        assertTrue(timeout.shouldPauseForIdleTimeout)
+        assertEquals(ScanGuidanceEvent.IdleTimeout, timeout.guidanceEvent)
+    }
+
+    @Test
+    fun lumaDeltaGate_wakesOnSceneChangeAndReturnsToIdleAfterThreeEmptyFramesWithCooldown() {
+        val gate = LumaDeltaGate()
+        val baselineGrid = IntArray(LumaDeltaGate.GRID_SIZE) { 100 }
+        val quietJitterGrid = IntArray(LumaDeltaGate.GRID_SIZE) { 103 }
+        val cardPlacedGrid = IntArray(LumaDeltaGate.GRID_SIZE) { 145 }
+
+        // Baseline frame -> stays idle (400ms / 2.5 FPS)
+        assertFalse(gate.evaluatePreOcrMotion(baselineGrid, nowMs = 1000L))
+        assertEquals(ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS, gate.onOcrOutcome(false, 1000L))
+
+        // Small jitter below threshold -> stays idle
+        assertFalse(gate.evaluatePreOcrMotion(quietJitterGrid, nowMs = 1400L))
+        assertEquals(ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS, gate.onOcrOutcome(false, 1400L))
+
+        // Card placed in front of camera (delta >= 14) -> wakes immediately to ACTIVE (110ms / ~9 FPS)
+        assertTrue(gate.evaluatePreOcrMotion(cardPlacedGrid, nowMs = 1800L))
+        // Empty frame #1 after wake -> stays fast
+        assertEquals(ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS, gate.onOcrOutcome(false, 1800L))
+        // Empty frame #2 after wake -> stays fast
+        assertFalse(gate.evaluatePreOcrMotion(cardPlacedGrid, nowMs = 1910L))
+        assertEquals(ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS, gate.onOcrOutcome(false, 1910L))
+        // Empty frame #3 after wake -> drops back to IDLE (400ms) + activates cooldown
+        assertFalse(gate.evaluatePreOcrMotion(cardPlacedGrid, nowMs = 2020L))
+        assertEquals(ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS, gate.onOcrOutcome(false, 2020L))
+
+        // Lighting flicker during cooldown (< 2020 + 1800ms) -> ignored
+        val flickerGrid = IntArray(LumaDeltaGate.GRID_SIZE) { 190 }
+        assertFalse(gate.evaluatePreOcrMotion(flickerGrid, nowMs = 2600L))
+        assertEquals(ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS, gate.onOcrOutcome(false, 2600L))
+
+        // After cooldown expires -> real change wakes cleanly again
+        val secondCardGrid = IntArray(LumaDeltaGate.GRID_SIZE) { 120 }
+        assertTrue(gate.evaluatePreOcrMotion(secondCardGrid, nowMs = 4000L))
+        assertEquals(ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS, gate.onOcrOutcome(true, 4000L))
     }
 
     @Test

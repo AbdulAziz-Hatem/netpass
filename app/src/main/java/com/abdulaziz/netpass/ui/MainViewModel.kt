@@ -193,6 +193,7 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 isScanning = true,
+                isCameraSleeping = false,
                 torchEnabled = false,
                 userManuallyDisabledTorch = false,
                 currentZoom = 1.0f,
@@ -206,12 +207,37 @@ class MainViewModel(
         )
     }
 
+    fun resumeScanningFromSleep() {
+        if (!_uiState.value.isScanning || !_uiState.value.isCameraSleeping) return
+        _uiState.update {
+            it.copy(
+                isCameraSleeping = false,
+                torchEnabled = false,
+                userManuallyDisabledTorch = false,
+                radarLevel = RadarLevel.IDLE,
+                userInteractionCounter = it.userInteractionCounter + 1,
+                cameraOverlayStatus = stringResolver.get(R.string.scan_overlay_status_idle)
+            )
+        }
+        announceFeedback(
+            spokenMessage = stringResolver.get(R.string.msg_camera_started),
+            priority = SpeechPriority.CRITICAL_FLUSH
+        )
+    }
+
+    fun onCameraUserInteraction() {
+        val state = _uiState.value
+        if (!state.isScanning || state.isCameraSleeping) return
+        _uiState.update { it.copy(userInteractionCounter = it.userInteractionCounter + 1) }
+    }
+
     fun stopScanning() {
         val state = _uiState.value
-        if (state.isScanning || state.torchEnabled || state.currentZoom != 1.0f) {
+        if (state.isScanning || state.isCameraSleeping || state.torchEnabled || state.currentZoom != 1.0f) {
             _uiState.update {
                 it.copy(
                     isScanning = false,
+                    isCameraSleeping = false,
                     torchEnabled = false,
                     currentZoom = 1.0f,
                     radarLevel = RadarLevel.IDLE,
@@ -242,7 +268,8 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 torchEnabled = nextTorchState,
-                userManuallyDisabledTorch = !nextTorchState
+                userManuallyDisabledTorch = !nextTorchState,
+                userInteractionCounter = it.userInteractionCounter + 1
             )
         }
         val msg = stringResolver.get(
@@ -253,7 +280,7 @@ class MainViewModel(
 
     fun onLowLightDetected() {
         val state = _uiState.value
-        if (!state.isScanning || state.torchEnabled || state.userManuallyDisabledTorch) return
+        if (!state.isScanning || state.isCameraSleeping || state.torchEnabled || state.userManuallyDisabledTorch) return
         _uiState.update { it.copy(torchEnabled = true) }
         updateCameraStatusAndAnnounce(
             message = stringResolver.get(R.string.msg_low_light_torch_on),
@@ -263,7 +290,12 @@ class MainViewModel(
 
     fun toggleZoom() {
         val newZoom = if (_uiState.value.currentZoom >= 1.8f) 1.0f else 2.0f
-        _uiState.update { it.copy(currentZoom = newZoom) }
+        _uiState.update {
+            it.copy(
+                currentZoom = newZoom,
+                userInteractionCounter = it.userInteractionCounter + 1
+            )
+        }
         val zoomMsg = stringResolver.get(
             if (newZoom >= 1.8f) R.string.msg_zoom_macro else R.string.msg_zoom_normal
         )
@@ -271,7 +303,12 @@ class MainViewModel(
     }
 
     fun requestInstantCapture() {
-        _uiState.update { it.copy(instantCaptureCounter = it.instantCaptureCounter + 1) }
+        _uiState.update {
+            it.copy(
+                instantCaptureCounter = it.instantCaptureCounter + 1,
+                userInteractionCounter = it.userInteractionCounter + 1
+            )
+        }
         feedback.vibrateFound()
         updateCameraStatusAndAnnounce(
             message = stringResolver.get(R.string.msg_instant_capture_start),
@@ -280,13 +317,16 @@ class MainViewModel(
     }
 
     fun onRadarLevelChanged(level: RadarLevel) {
-        if (_uiState.value.isScanning) {
+        val state = _uiState.value
+        if (state.isScanning && !state.isCameraSleeping) {
             _uiState.update { it.copy(radarLevel = level) }
         }
     }
 
     fun onGuidanceEvent(event: ScanGuidanceEvent) {
-        if (!_uiState.value.isScanning && event != ScanGuidanceEvent.IdleTimeout) return
+        val state = _uiState.value
+        if (!state.isScanning && event != ScanGuidanceEvent.IdleTimeout) return
+        if (state.isCameraSleeping && event != ScanGuidanceEvent.IdleTimeout) return
 
         val (message, priority) = guidanceMapper.map(event)
 
@@ -308,15 +348,17 @@ class MainViewModel(
             }
 
             ScanGuidanceEvent.IdleTimeout -> {
-                stopScanning()
-                feedback.playErrorTone()
+                if (!state.isScanning || state.isCameraSleeping) return
                 _uiState.update {
                     it.copy(
-                        statusText = message,
-                        statusSeverity = UiStatusSeverity.INFO
+                        isCameraSleeping = true,
+                        torchEnabled = false,
+                        radarLevel = RadarLevel.IDLE,
+                        cameraOverlayStatus = ""
                     )
                 }
-                announceFeedback(message, priority = priority, delayMs = 390L)
+                feedback.playCaptureShutter()
+                announceFeedback(message, priority = priority, delayMs = 200L)
             }
 
             ScanGuidanceEvent.SearchingIdle,

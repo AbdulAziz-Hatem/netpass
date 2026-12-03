@@ -57,7 +57,8 @@ data class FrameAnalysisInput(
     val bestCandidate: CandidateObservation?,
     val fallbackAnchorBox: BoundingBox?,
     val isInstantCapture: Boolean = false,
-    val hasClippedHeroCandidate: Boolean = false
+    val hasClippedHeroCandidate: Boolean = false,
+    val nextFrameIntervalOverrideMs: Long? = null
 )
 
 data class FrameDecision(
@@ -75,7 +76,6 @@ class ScanGuidanceEngine {
     private var initializedAtMs = 0L
     private var lastTextSeenAtMs = 0L
     private var lastGuidanceAtMs = 0L
-    private var lastEmptyPromptAtMs = 0L
     private var lastHoldStillAtMs = 0L
     private var firstUnreadableTextAtMs = 0L
     private var lastFocusRequestedAtMs = 0L
@@ -83,7 +83,7 @@ class ScanGuidanceEngine {
     private var brightEmptySinceMs = 0L
     private var cardLostSinceMs = 0L
 
-    private var hasPromptedEmpty = false
+    private var hasSpokenInitialPlacementPrompt = false
     private var wasTrackingCard = false
     private var wasHoldingCandidate = false
     private var lowLightTriggered = false
@@ -100,14 +100,13 @@ class ScanGuidanceEngine {
         initializedAtMs = 0L
         lastTextSeenAtMs = 0L
         lastGuidanceAtMs = 0L
-        lastEmptyPromptAtMs = 0L
         lastHoldStillAtMs = 0L
         firstUnreadableTextAtMs = 0L
         lastFocusRequestedAtMs = 0L
         lowLightSinceMs = 0L
         brightEmptySinceMs = 0L
         cardLostSinceMs = 0L
-        hasPromptedEmpty = false
+        hasSpokenInitialPlacementPrompt = false
         wasTrackingCard = false
         wasHoldingCandidate = false
         lowLightTriggered = false
@@ -117,6 +116,17 @@ class ScanGuidanceEngine {
         prevAnchorCenterY = -1
         stableFrameCount = 0
         recentCandidates.clear()
+    }
+
+    /**
+     * Resets the 45-second Auto-Sleep inactivity deadline when the user explicitly interacts
+     * with camera controls (torch, zoom, instant capture, or touch).
+     */
+    fun notifyUserInteraction(nowMs: Long) {
+        if (initializedAtMs == 0L) {
+            initializedAtMs = nowMs
+        }
+        lastTextSeenAtMs = nowMs
     }
 
     fun onFrame(input: FrameAnalysisInput): FrameDecision {
@@ -144,11 +154,15 @@ class ScanGuidanceEngine {
         val lowLightTorch = evaluateLowLight(input.averageLuma, input.nowMs)
 
         if (!input.hasAnyText) {
-            return handleEmptyFrame(input.nowMs, input.averageLuma, lowLightTorch)
+            return handleEmptyFrame(
+                nowMs = input.nowMs,
+                averageLuma = input.averageLuma,
+                lowLightTorch = lowLightTorch,
+                nextFrameIntervalOverrideMs = input.nextFrameIntervalOverrideMs
+            )
         }
 
         lastTextSeenAtMs = input.nowMs
-        hasPromptedEmpty = false
         brightEmptySinceMs = 0L
         cardLostSinceMs = 0L
 
@@ -258,7 +272,8 @@ class ScanGuidanceEngine {
     private fun handleEmptyFrame(
         nowMs: Long,
         averageLuma: Int?,
-        lowLightTorch: Boolean
+        lowLightTorch: Boolean,
+        nextFrameIntervalOverrideMs: Long? = null
     ): FrameDecision {
         recentCandidates.clear()
         stableFrameCount = 0
@@ -267,11 +282,7 @@ class ScanGuidanceEngine {
         firstUnreadableTextAtMs = 0L
 
         val idleElapsed = nowMs - lastTextSeenAtMs
-        val nextInterval = if (idleElapsed >= IDLE_FPS_THRESHOLD_MS) {
-            IDLE_FRAME_INTERVAL_MS
-        } else {
-            COOLDOWN_FRAME_INTERVAL_MS
-        }
+        val nextInterval = nextFrameIntervalOverrideMs ?: IDLE_FRAME_INTERVAL_MS
 
         if (idleElapsed >= IDLE_TIMEOUT_MS) {
             return FrameDecision(
@@ -305,8 +316,7 @@ class ScanGuidanceEngine {
             shouldEmitBlankCardBackHint -> {
                 wasTrackingCard = false
                 blankBackHintTriggered = true
-                hasPromptedEmpty = true
-                lastEmptyPromptAtMs = nowMs
+                hasSpokenInitialPlacementPrompt = true
                 lastGuidanceAtMs = nowMs
                 ScanGuidanceEvent.BlankCardBackHint
             }
@@ -315,11 +325,10 @@ class ScanGuidanceEngine {
                 if (lostGraceElapsed) {
                     wasTrackingCard = false
                 }
-                val shouldPromptFirst = !hasPromptedEmpty && idleElapsed >= EMPTY_FIRST_PROMPT_MS
-                val shouldRepeat = hasPromptedEmpty && (nowMs - lastEmptyPromptAtMs >= EMPTY_REPEAT_PROMPT_MS)
-                if ((shouldPromptFirst || shouldRepeat) && (nowMs - lastGuidanceAtMs >= 1200L)) {
-                    hasPromptedEmpty = true
-                    lastEmptyPromptAtMs = nowMs
+                val shouldPromptFirst = !hasSpokenInitialPlacementPrompt &&
+                    idleElapsed >= EMPTY_FIRST_PROMPT_MS
+                if (shouldPromptFirst && (nowMs - lastGuidanceAtMs >= 1200L)) {
+                    hasSpokenInitialPlacementPrompt = true
                     lastGuidanceAtMs = nowMs
                     ScanGuidanceEvent.SearchingIdle
                 } else {
@@ -438,14 +447,11 @@ class ScanGuidanceEngine {
 
     companion object {
         const val ACTIVE_FRAME_INTERVAL_MS = 110L
-        const val COOLDOWN_FRAME_INTERVAL_MS = 160L
         const val IDLE_FRAME_INTERVAL_MS = 400L
 
-        const val IDLE_FPS_THRESHOLD_MS = 2500L
-        const val IDLE_TIMEOUT_MS = 60_000L
+        const val IDLE_TIMEOUT_MS = 45_000L
 
         const val EMPTY_FIRST_PROMPT_MS = 2000L
-        const val EMPTY_REPEAT_PROMPT_MS = 6000L
         const val HOLD_STILL_NUDGE_INTERVAL_MS = 1400L
         const val DIRECTION_CHANGE_DEBOUNCE_MS = 650L
         const val DIRECTION_REPEAT_CADENCE_MS = 1600L

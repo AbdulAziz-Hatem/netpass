@@ -36,6 +36,7 @@ class VoucherAnalyzer(
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private val guidanceEngine = ScanGuidanceEngine()
+    private val lumaDeltaGate = LumaDeltaGate()
     private val analysisWorkerExecutor = Executors.newSingleThreadExecutor()
 
     private val isAnalyzing = AtomicBoolean(true)
@@ -52,10 +53,10 @@ class VoucherAnalyzer(
     private var currentMaxLen: Int
 
     @Volatile
-    private var minFrameIntervalMs = ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS
+    private var minFrameIntervalMs = ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS
 
     @Volatile
-    private var lastAnalyzedFrameTime = -ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS
+    private var lastAnalyzedFrameTime = -ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS
 
     @Volatile
     private var lastRadarLevel = RadarLevel.IDLE
@@ -72,6 +73,26 @@ class VoucherAnalyzer(
         val (safeMin, safeMax) = VoucherValidator.normalizeBounds(minLen, maxLen)
         currentMinLen = safeMin
         currentMaxLen = safeMax
+    }
+
+    fun resetSession() {
+        hasDispatchedPin.set(false)
+        isInstantCaptureRequested.set(false)
+        minFrameIntervalMs = ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS
+        lastAnalyzedFrameTime = -ScanGuidanceEngine.IDLE_FRAME_INTERVAL_MS
+        lastRadarLevel = RadarLevel.IDLE
+        synchronized(guidanceEngine) {
+            guidanceEngine.reset()
+            lumaDeltaGate.reset()
+        }
+        isAnalyzing.set(!isCloseRequested.get())
+    }
+
+    fun notifyUserInteraction() {
+        val now = SystemClock.elapsedRealtime()
+        synchronized(guidanceEngine) {
+            guidanceEngine.notifyUserInteraction(now)
+        }
     }
 
     fun stop() {
@@ -116,7 +137,13 @@ class VoucherAnalyzer(
         }
 
         val mediaFormat = mediaImage.format
-        val averageLuma = computeAverageLuma(imageProxy)
+        val (averageLuma, sampleGrid) = extractYPlaneStats(imageProxy)
+        val wokeFromIdle = synchronized(guidanceEngine) {
+            lumaDeltaGate.evaluatePreOcrMotion(sampleGrid, now)
+        }
+        if (wokeFromIdle) {
+            minFrameIntervalMs = ScanGuidanceEngine.ACTIVE_FRAME_INTERVAL_MS
+        }
         val rotation = imageProxy.imageInfo.rotationDegrees
         val frameWidth = if (rotation == 90 || rotation == 270) imageProxy.height else imageProxy.width
         val frameHeight = if (rotation == 90 || rotation == 270) imageProxy.width else imageProxy.height
@@ -400,6 +427,7 @@ class VoucherAnalyzer(
 
         val frameNow = SystemClock.elapsedRealtime()
         val decision = synchronized(guidanceEngine) {
+            val adaptiveIntervalMs = lumaDeltaGate.onOcrOutcome(hasAnyText, frameNow)
             guidanceEngine.onFrame(
                 FrameAnalysisInput(
                     nowMs = frameNow,
@@ -410,7 +438,8 @@ class VoucherAnalyzer(
                     bestCandidate = bestCandidate,
                     fallbackAnchorBox = effectiveAnchor?.toBoundingBox(),
                     isInstantCapture = isInstant,
-                    hasClippedHeroCandidate = hasClippedHero
+                    hasClippedHeroCandidate = hasClippedHero,
+                    nextFrameIntervalOverrideMs = if (hasAnyText) null else adaptiveIntervalMs
                 )
             )
         }
@@ -636,34 +665,26 @@ class VoucherAnalyzer(
         }
     }
 
-    private fun computeAverageLuma(imageProxy: ImageProxy): Int? {
-        val plane = imageProxy.planes.firstOrNull() ?: return null
-        val buffer = plane.buffer.duplicate()
+    private fun extractYPlaneStats(imageProxy: ImageProxy): Pair<Int?, IntArray?> {
+        val plane = imageProxy.planes.firstOrNull() ?: return null to null
         val width = imageProxy.width
         val height = imageProxy.height
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
-        if (width <= 0 || height <= 0 || rowStride <= 0 || pixelStride <= 0) return null
+        val grid = LumaDeltaGate.sampleYPlaneGrid(
+            buffer = plane.buffer,
+            width = width,
+            height = height,
+            rowStride = rowStride,
+            pixelStride = pixelStride
+        ) ?: return null to null
 
-        var sum = 0L
-        var count = 0
-        val stepY = (height / 12).coerceAtLeast(8)
-        val stepX = (width / 12).coerceAtLeast(8)
-        var y = 0
-        while (y < height) {
-            val rowOffset = y * rowStride
-            var x = 0
-            while (x < width) {
-                val idx = rowOffset + x * pixelStride
-                if (idx in 0 until buffer.limit()) {
-                    sum += (buffer.get(idx).toInt() and 0xFF)
-                    count++
-                }
-                x += stepX
-            }
-            y += stepY
+        var sum = 0
+        for (value in grid) {
+            sum += value
         }
-        return if (count > 0) (sum / count).toInt() else null
+        val avg = if (grid.isNotEmpty()) sum / grid.size else null
+        return avg to grid
     }
 
     companion object {

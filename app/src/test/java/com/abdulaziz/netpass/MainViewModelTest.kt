@@ -541,6 +541,43 @@ class MainViewModelTest {
         assertEquals(listOf("99998888" to ""), auth.loginCalls)
     }
 
+    @Test
+    fun idleTimeout_entersAutoSleepWithSingleAnnouncementAndResumesCleanly() = runTest(testDispatcher) {
+        val repo = FakePreferencesRepository(initialSettings = AppSettings(isFirstLaunch = false))
+        val feedback = FakeFeedbackController()
+        val vm = MainViewModel(repo, FakeHotspotAuthClient(), { feedback }, testStrings, testDispatcher)
+        advanceUntilIdle()
+
+        vm.startScanning()
+        vm.onLowLightDetected()
+        assertTrue(vm.uiState.value.torchEnabled)
+        feedback.spokenMessages.clear()
+
+        vm.onGuidanceEvent(ScanGuidanceEvent.IdleTimeout)
+
+        val sleepState = vm.uiState.value
+        assertTrue(sleepState.isScanning)
+        assertTrue(sleepState.isCameraSleeping)
+        assertFalse(sleepState.torchEnabled)
+        assertEquals(RadarLevel.IDLE, sleepState.radarLevel)
+        assertEquals("", sleepState.cameraOverlayStatus)
+        assertEquals(1, feedback.captureShutterCount)
+        assertEquals(1, feedback.spokenMessages.size)
+
+        // Duplicate IdleTimeout while sleeping does not emit duplicate announcement
+        vm.onGuidanceEvent(ScanGuidanceEvent.IdleTimeout)
+        assertEquals(1, feedback.spokenMessages.size)
+
+        // Resuming restores active scan session and bumps interaction trigger
+        val beforeInteraction = sleepState.userInteractionCounter
+        vm.resumeScanningFromSleep()
+        val resumedState = vm.uiState.value
+        assertTrue(resumedState.isScanning)
+        assertFalse(resumedState.isCameraSleeping)
+        assertTrue(resumedState.userInteractionCounter > beforeInteraction)
+        assertEquals(2, feedback.spokenMessages.size)
+    }
+
     private class FakePreferencesRepository(
         initialSettings: AppSettings = AppSettings(),
         initialHistory: List<VoucherRecord> = emptyList()

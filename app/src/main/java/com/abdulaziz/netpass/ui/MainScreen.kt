@@ -176,9 +176,11 @@ fun MainScreen(
         ) {
             if (uiState.isScanning) {
                 CameraScanOverlay(
+                    isCameraSleeping = uiState.isCameraSleeping,
                     torchEnabled = uiState.torchEnabled,
                     zoomRatio = uiState.currentZoom,
                     instantCaptureTrigger = uiState.instantCaptureCounter,
+                    userInteractionTrigger = uiState.userInteractionCounter,
                     radarEnabled = uiState.settings.radarSound,
                     radarLevel = uiState.radarLevel,
                     statusMessage = uiState.cameraOverlayStatus,
@@ -192,7 +194,9 @@ fun MainScreen(
                     onClose = viewModel::stopScanning,
                     onToggleZoom = viewModel::toggleZoom,
                     onToggleTorch = viewModel::toggleTorch,
-                    onInstantCapture = viewModel::requestInstantCapture
+                    onInstantCapture = viewModel::requestInstantCapture,
+                    onResumeFromSleep = viewModel::resumeScanningFromSleep,
+                    onUserInteraction = viewModel::onCameraUserInteraction
                 )
             } else {
                 when (uiState.currentTab) {

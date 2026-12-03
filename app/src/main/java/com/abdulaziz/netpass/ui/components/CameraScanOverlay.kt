@@ -3,6 +3,8 @@ package com.abdulaziz.netpass.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,11 +34,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,9 +56,11 @@ import com.abdulaziz.netpass.ui.EmeraldGreenAccessible
 
 @Composable
 fun CameraScanOverlay(
+    isCameraSleeping: Boolean,
     torchEnabled: Boolean,
     zoomRatio: Float,
     instantCaptureTrigger: Int,
+    userInteractionTrigger: Int,
     radarEnabled: Boolean,
     radarLevel: RadarLevel,
     statusMessage: String,
@@ -68,9 +75,12 @@ fun CameraScanOverlay(
     onToggleZoom: () -> Unit,
     onToggleTorch: () -> Unit,
     onInstantCapture: () -> Unit,
+    onResumeFromSleep: () -> Unit,
+    onUserInteraction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val closeDesc = stringResource(R.string.cd_close_camera)
+    val resumeDesc = stringResource(R.string.cd_resume_camera)
     val zoomDesc = if (zoomRatio >= 1.8f) {
         stringResource(R.string.cd_zoom_macro_active)
     } else {
@@ -88,11 +98,24 @@ fun CameraScanOverlay(
         MaterialTheme.colorScheme.primary
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(isCameraSleeping) {
+                if (!isCameraSleeping) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        onUserInteraction()
+                    }
+                }
+            }
+    ) {
         CameraPreview(
+            isCameraSleeping = isCameraSleeping,
             torchEnabled = torchEnabled,
             zoomRatio = zoomRatio,
             instantCaptureTrigger = instantCaptureTrigger,
+            userInteractionTrigger = userInteractionTrigger,
             radarEnabled = radarEnabled,
             radarLevel = radarLevel,
             minLen = minLen,
@@ -103,6 +126,74 @@ fun CameraScanOverlay(
             onLowLightDetected = onLowLightDetected,
             onRadarPulse = onRadarPulse
         )
+
+        if (isCameraSleeping) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0F172A))
+                    .clickable(onClick = onResumeFromSleep)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = resumeDesc
+                    }
+                    .padding(horizontal = 28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(96.dp)
+                            .background(Color(0xFF1D4ED8), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_play_arrow),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(52.dp)
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.btn_resume_camera),
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = stringResource(R.string.camera_sleep_hint),
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.Start
+            ) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .background(Color.Black.copy(alpha = 0.80f), CircleShape)
+                        .semantics { contentDescription = closeDesc }
+                ) {
+                    Icon(painter = painterResource(R.drawable.ic_close), contentDescription = null, tint = Color.White)
+                }
+            }
+            return@Box
+        }
 
         Box(
             modifier = Modifier

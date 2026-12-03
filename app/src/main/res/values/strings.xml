@@ -124,7 +124,10 @@
     <string name="msg_torch_on">Flash on</string>
     <string name="msg_torch_off">Flash off</string>
     <string name="msg_low_light_torch_on">Auto-flash on</string>
-    <string name="msg_idle_timeout">Camera closed due to inactivity</string>
+    <string name="msg_idle_timeout">Camera paused to save battery, tap to resume.</string>
+    <string name="btn_resume_camera">Resume Camera</string>
+    <string name="camera_sleep_hint">Paused to save battery. Tap anywhere to resume.</string>
+    <string name="cd_resume_camera">Resume camera</string>
     <string name="msg_instant_capture_start">Capturing, hold still</string>
     <string name="msg_instant_capture_empty">No digits found, adjust card</string>
     <string name="msg_guide_place_card">Place card in front of camera</string>
