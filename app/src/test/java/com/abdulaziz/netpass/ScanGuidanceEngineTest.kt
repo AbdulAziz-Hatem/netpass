@@ -156,7 +156,10 @@ class ScanGuidanceEngineTest {
     fun initialPlacementPrompt_speaksOncePerSessionEvenAfterTextAppearsAndVanishes() {
         val engine = ScanGuidanceEngine()
 
-        // First prompt fires once at EMPTY_FIRST_PROMPT_MS
+        // First empty frame starts session timer; prompt fires once after EMPTY_FIRST_PROMPT_MS
+        assertNull(
+            engine.onFrame(FrameAnalysisInput(1000L, width, height, false, 120, null, null)).guidanceEvent
+        )
         val firstPrompt = engine.onFrame(
             FrameAnalysisInput(3200L, width, height, false, 120, null, null)
         )
